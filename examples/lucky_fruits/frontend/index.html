@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lucky Fruits</title>
+  <link rel="stylesheet" href="game.css">
+</head>
+<body>
+  <main class="machine">
+    <header>
+      <h1>Lucky <span>Fruits</span></h1>
+      <div id="juris" class="juris"></div>
+    </header>
+    <div id="meta" class="meta"></div>
+    <div class="window">
+      <div id="reels" class="reels"></div>
+      <div id="msg" class="msg" aria-live="polite"></div>
+    </div>
+    <div class="panel">
+      <div class="lcd"><small>Số dư</small><b id="balance">—</b></div>
+      <div class="lcd"><small>Cược</small>
+        <select id="bet" aria-label="Mức cược"></select>
+      </div>
+      <div class="lcd"><small>Thắng</small><b id="win">—</b></div>
+    </div>
+    <button id="spin" class="lever" disabled>QUAY</button>
+    <details id="pay"><summary>Bảng thưởng</summary><div id="paytable"></div></details>
+    <details id="fair" class="hidden"><summary>Provably fair</summary>
+      <p id="pf-info" class="mono"></p>
+      <button id="rotate">Công bố seed &amp; xác minh</button>
+      <p id="pf-result"></p>
+    </details>
+  </main>
+  <script src="/sdk/slotmath.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>

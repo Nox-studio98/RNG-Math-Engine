@@ -108,6 +108,7 @@ class Product:
     turbo: bool = False
     min_round_ms: int = 0
     max_autoplay_rounds: int | None = None
+    frontend_path: Path | None = None      # custom frontend build (None = built-in UI)
     game: GameConfig = field(init=False)
 
     def __post_init__(self) -> None:
@@ -131,6 +132,7 @@ class Product:
             turbo=bool(d.get("turbo", False)),
             min_round_ms=int(d.get("min_round_ms") or 0),
             max_autoplay_rounds=d.get("max_autoplay_rounds"),
+            frontend_path=(path.parent / d["frontend"]).resolve() if d.get("frontend") else None,
         )
 
     # ---- effective runtime settings: the stricter of product and jurisdiction

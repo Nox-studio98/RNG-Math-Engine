@@ -28,6 +28,18 @@ ISO/IEC 17025 accredited test lab (eCOGRA, GLI, iTech Labs, Gaming Associates).
 pip install -e ".[test]"
 ```
 
+## Import your own game (frontend + math) and run it locally
+
+```bash
+python -m slotmath run examples/lucky_fruits      # a folder or a .zip
+```
+
+A package contains `slotgame.json` + `math/` (JSON, CSV or Excel) + `frontend/`
+(your static build). The engine recomputes the exact RTP and checks it against
+the RTP the package states, runs the compliance check, then serves your
+frontend at http://127.0.0.1:8000. Your frontend talks to the server through the
+SDK at `/sdk/slotmath.js`. Details: [`docs/IMPORT.md`](docs/IMPORT.md).
+
 ## Run the game (frontend + server)
 
 ```bash
@@ -136,7 +148,9 @@ slotmath/
   capped.py     round-win distribution with a max win cap (FFT)
   jurisdiction.py  jurisdiction profiles, products, compliance check
   gameserver/   store (SQLite), wallet, service (round lifecycle, recovery), api (HTTP)
-frontend/       index.html, app.js, style.css, pf-verify.js (no build step needed)
+  package.py    import game packages (math JSON/CSV/Excel + frontend), zip safety
+frontend/       built-in UI + sdk.js (SDK for custom frontends) + pf-verify.js
+examples/       lucky_fruits: example package (math in CSV, its own frontend on the SDK)
 jurisdictions/  market profiles (JSON)
 products/       game × jurisdiction (JSON)
 docs/
@@ -145,6 +159,7 @@ docs/
   CERTIFICATION.md    submission checklist + open items
   PAR_classic_5x3.md  PAR sheet of the demo game
   PLATFORM.md         jurisdiction, wallet, recovery, frontend, API
+  IMPORT.md           importing a package, CSV/Excel math formats, JS SDK
 ```
 
 ## Before submitting to the lab

@@ -1,0 +1,8 @@
+{
+  "name": "Lucky Fruits 3x3",
+  "rows": 3,
+  "wild": "W",
+  "scatter": null,
+  "scatter_pays": {},
+  "max_win_x": 500
+}

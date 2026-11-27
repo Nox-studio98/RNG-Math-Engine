@@ -39,7 +39,9 @@ def _progress(label: str):
 
 
 def cmd_analyze(a) -> int:
-    cfg = GameConfig.load(a.config)
+    from .package import load_math
+
+    cfg = load_math(a.config)
     for warn in cfg.warnings():
         print("WARNING:", warn)
     gm = GameMath.compute(cfg, progress=_progress("full cycle"))
@@ -275,6 +277,122 @@ def cmd_import(a) -> int:
     return 0 if _print_findings(check_compliance(Product.load(prod_path), gm)) else 1
 
 
+def _print_report(rep) -> bool:
+    from .jurisdiction import compliance_ok
+
+    print(f"game      {rep.game_path}")
+    print(f"PAR sheet {rep.par_path}")
+    print(f"frontend  {rep.frontend_path or 'built-in UI'}")
+    exp = f" (stated {rep.expected_rtp:.4%}: MATCH)" if rep.expected_rtp is not None else " (no expected_rtp in manifest)"
+    print(f"RTP       {rep.rtp:.6%}{exp}")
+    ok = True
+    for path, findings in rep.products:
+        print(f"== product {path.stem}")
+        ok &= _print_findings(findings)
+    return ok and all(compliance_ok(f) for _, f in rep.products)
+
+
+def cmd_import_package(a) -> int:
+    from pathlib import Path
+
+    from .package import import_package
+
+    root = Path(a.root) if a.root else Path(__file__).resolve().parent.parent
+    rep = import_package(a.package, root, progress=_progress("full cycle"))
+    return 0 if _print_report(rep) else 1
+
+
+def cmd_export_math(a) -> int:
+    from pathlib import Path
+
+    from .package import export_math_csv, load_math
+
+    cfg = load_math(a.config)
+    out = Path(a.out)
+    if a.format == "csv":
+        export_math_csv(cfg, out)
+    else:
+        export_math_xlsx(cfg, out)
+    print(f"wrote {a.format} math to {out}  (fingerprint {cfg.fingerprint()[:16]})")
+    return 0
+
+
+def export_math_xlsx(cfg, out) -> None:
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Reels"
+    ws.append([f"Reel{i + 1}" for i in range(cfg.n_reels)])
+    for r in range(max(cfg.reel_lengths)):
+        ws.append([s[r] if r < len(s) else None for s in cfg.reels])
+    counts = sorted({k for p in cfg.paytable.values() for k in p})
+    ws = wb.create_sheet("Paytable")
+    ws.append(["symbol", *counts])
+    for sym, p in cfg.paytable.items():
+        ws.append([sym, *[p.get(k) for k in counts]])
+    ws = wb.create_sheet("Paylines")
+    ws.append([f"Reel{i + 1}" for i in range(cfg.n_reels)])
+    for line in cfg.paylines:
+        ws.append(list(line))
+    ws = wb.create_sheet("Rules")
+    fmt = lambda m: ", ".join(f"{k}:{v}" for k, v in sorted(m.items()))  # noqa: E731
+    rows = [("name", cfg.name), ("rows", cfg.rows), ("wild", cfg.wild), ("scatter", cfg.scatter),
+            ("scatter_pays", fmt(cfg.scatter_pays))]
+    if cfg.free_spins:
+        rows += [("free_spins_awards", fmt(cfg.free_spins.awards)), ("free_spins_multiplier", cfg.free_spins.multiplier),
+                 ("free_spins_retrigger", cfg.free_spins.retrigger)]
+        if cfg.free_spins.reels:
+            fr = wb.create_sheet("FreeReels")
+            fr.append([f"Reel{i + 1}" for i in range(cfg.n_reels)])
+            for r in range(max(len(x) for x in cfg.free_spins.reels)):
+                fr.append([x[r] if r < len(x) else None for x in cfg.free_spins.reels])
+    if cfg.max_win_x:
+        rows.append(("max_win_x", cfg.max_win_x))
+    ws.append(["key", "value"])
+    for row in rows:
+        ws.append(list(row))
+    wb.save(out)
+
+
+def cmd_run(a) -> int:
+    """Import a package (or take a product file) and serve it locally."""
+    from pathlib import Path
+
+    from .gameserver.api import serve
+    from .gameserver.service import GameService
+    from .gameserver.store import Store
+    from .gameserver.wallet import LocalWallet
+    from .jurisdiction import Product
+    from .package import MANIFEST, import_package
+
+    root = Path(a.root) if a.root else Path(__file__).resolve().parent.parent
+    src = Path(a.target)
+    if src.suffix.lower() == ".zip" or (src / MANIFEST).exists():
+        rep = import_package(src, root, progress=_progress("full cycle"))
+        if not _print_report(rep):
+            print("refusing to run: fix the FAIL items above")
+            return 1
+        paths = [p for p, _ in rep.products]
+    else:
+        paths = [src]
+    products = [Product.load(p) for p in paths]
+    root_pid = a.product or products[0].id
+    store = Store(a.db)
+    svc = GameService(products, store, LocalWallet(store), audit_path=a.audit, demo=not a.no_demo)
+    if root_pid not in svc.products:
+        raise ValueError(f"--product {root_pid} not in {list(svc.products)}")
+    httpd = serve(svc, a.host, a.port, a.verbose, root_product=root_pid)
+    print(f"\nrunning locally: http://{a.host}:{a.port}/   ({root_pid})")
+    for pid in svc.products:
+        print(f"  other products: http://{a.host}:{a.port}/play/{pid}/") if pid != root_pid else None
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
 def cmd_serve(a) -> int:
     import glob
 
@@ -390,9 +508,32 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--verbose", action="store_true")
     s.set_defaults(fn=cmd_serve)
 
+    s = sub.add_parser("import-package", help="import a game package (math + frontend), check RTP and compliance")
+    s.add_argument("package", help="directory with slotgame.json, or a .zip of it")
+    s.add_argument("--root", help="project root (default: this repo)")
+    s.set_defaults(fn=cmd_import_package)
+
+    s = sub.add_parser("run", help="import a package (or use a product file) and run it locally")
+    s.add_argument("target", help="package dir / .zip, or products/<id>.json")
+    s.add_argument("--product", help="product id to serve at / (default: the first)")
+    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--port", type=int, default=8000)
+    s.add_argument("--db", default="slotmath-local.db")
+    s.add_argument("--audit", default="audit-local.jsonl")
+    s.add_argument("--root", help="project root (default: this repo)")
+    s.add_argument("--no-demo", action="store_true", help="disable demo deposits")
+    s.add_argument("--verbose", action="store_true")
+    s.set_defaults(fn=cmd_run)
+
+    s = sub.add_parser("export-math", help="convert a math model to CSV directory or Excel workbook")
+    s.add_argument("config", help="game JSON, CSV directory or .xlsx")
+    s.add_argument("out")
+    s.add_argument("--format", choices=["csv", "xlsx"], default="csv")
+    s.set_defaults(fn=cmd_export_math)
+
     a = p.parse_args(argv)
     try:
         return a.fn(a)
-    except (ConfigError, ValueError, FileNotFoundError, json.JSONDecodeError) as exc:
+    except (ConfigError, ValueError, FileNotFoundError, KeyError, json.JSONDecodeError) as exc:
         print("error:", exc, file=sys.stderr)
         return 2

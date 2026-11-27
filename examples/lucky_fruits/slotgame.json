@@ -1,0 +1,13 @@
+{
+  "id": "lucky_fruits",
+  "name": "Lucky Fruits 3x3",
+  "math": "math",
+  "frontend": "frontend",
+  "expected_rtp": 0.964875,
+  "rtp_tolerance": 0.0001,
+  "products": [
+    {"jurisdiction": "MGA", "line_bets": [1, 2, 5, 10, 20, 50], "rng": "system"},
+    {"jurisdiction": "UKGC", "line_bets": [1, 2, 5, 10, 20, 50], "rng": "system"},
+    {"jurisdiction": "CW_CGA", "line_bets": [1, 2, 5, 10, 20, 50], "rng": "provably_fair"}
+  ]
+}

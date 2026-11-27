@@ -8,3 +8,6 @@ audit*.jsonl
 *.db-wal
 *.db-shm
 slotmath.db*
+slotmath-local.db*
+audit-local.jsonl
+packages/

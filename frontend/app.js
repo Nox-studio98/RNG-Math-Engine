@@ -83,12 +83,15 @@ function toast(msg) {
 // ---------------------------------------------------------------- lobby
 async function loadLobby() {
   st.products = await api("GET", "/api/products");
+  const m = location.pathname.match(/\/play\/([^/]+)\//);
+  if (m) st.products = st.products.filter((p) => p.id === decodeURIComponent(m[1]));
   const box = $("#products");
   box.innerHTML = "";
   st.products.forEach((p, i) => {
     const b = el("button", { class: "product", role: "radio", "aria-checked": i === 0 ? "true" : "false", "data-id": p.id },
       el("strong", {}, `${p.jurisdiction} — ${p.jurisdiction_name}`),
-      el("small", {}, `${p.game} · ${p.currency} · RNG: ${p.rng === "provably_fair" ? "provably fair" : "CSPRNG"}`));
+      el("small", {}, `${p.game} · ${p.currency} · RNG: ${p.rng === "provably_fair" ? "provably fair" : "CSPRNG"}`),
+      p.frontend === "custom" && !m ? el("a", { href: p.play_url, class: "custom-link", onclick: (e) => e.stopPropagation() }, "Mở frontend riêng của game →") : "");
     b.addEventListener("click", () => {
       box.querySelectorAll(".product").forEach((x) => x.setAttribute("aria-checked", "false"));
       b.setAttribute("aria-checked", "true");

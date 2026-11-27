@@ -23,6 +23,7 @@ import secrets
 import time
 import uuid
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable
 
 from ..audit import AuditLog
@@ -137,6 +138,12 @@ class GameService:
         self.recover()
 
     # ---------------------------------------------------------------- utils
+    def frontend_dir(self, pid: str) -> Path | None:
+        """Custom frontend directory for a product, or None for the built-in UI."""
+        lp = self.products.get(pid)
+        fe = lp.product.frontend_path if lp else None
+        return fe if fe is not None and fe.is_dir() else None
+
     def _product(self, pid: str) -> _Loaded:
         if pid not in self.products:
             raise NotFound(f"unknown product {pid}")
@@ -152,7 +159,9 @@ class GameService:
         return [
             {"id": pid, "game": l.product.game.name, "jurisdiction": l.product.jurisdiction.code,
              "jurisdiction_name": l.product.jurisdiction.name, "currency": l.product.currency,
-             "rng": l.product.rng}
+             "rng": l.product.rng,
+             "frontend": "custom" if l.product.frontend_path else "builtin",
+             "play_url": f"/play/{pid}/"}
             for pid, l in self.products.items()
         ]
 

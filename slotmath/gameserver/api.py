@@ -11,6 +11,13 @@ GET  /api/history?session_id=&limit=     last-game recall
 POST /api/seed/rotate  {session_id, client_seed?}   provably fair: reveal + new commitment
 GET  /api/seeds?session_id=              revealed seeds
 POST /api/demo/deposit {session_id, amount}         demo mode only
+GET  /api/default-product                 product served at "/" in single-product mode
+
+Static
+------
+GET  /                    built-in lobby (or, in single-product mode, that product's frontend)
+GET  /play/<product>/...  the product's own frontend build (built-in UI if it has none)
+GET  /sdk/slotmath.js     JavaScript SDK for custom frontends
 
 Production note: put this behind the operator's gateway (TLS, auth tokens,
 rate limiting). The session id is a bearer secret.
@@ -31,7 +38,10 @@ FRONTEND = Path(__file__).resolve().parent.parent.parent / "frontend"
 MAX_BODY = 64 * 1024
 
 
-def make_handler(service: GameService, frontend: Path = FRONTEND):
+SDK_FILES = ("pf-verify.js", "sdk.js")
+
+
+def make_handler(service: GameService, frontend: Path = FRONTEND, root_product: str | None = None):
     class Handler(BaseHTTPRequestHandler):
         server_version = "slotmath"
         sys_version = ""
@@ -85,6 +95,8 @@ def make_handler(service: GameService, frontend: Path = FRONTEND):
                 def route():
                     if parts == ["api", "products"]:
                         return 200, service.list_products()
+                    if parts == ["api", "default-product"]:
+                        return 200, {"product": root_product}
                     if len(parts) == 3 and parts[1] == "session":
                         return 200, service.session_state(parts[2])
                     if parts == ["api", "history"]:
@@ -93,7 +105,28 @@ def make_handler(service: GameService, frontend: Path = FRONTEND):
                         return 200, service.revealed_seeds(q.get("session_id", ""))
                     return 404, {"error": "no such endpoint", "code": "not_found"}
                 return self._handle(route)
-            self._static(url.path)
+            if parts[:1] == ["sdk"] and parts[1:] == ["slotmath.js"]:
+                body = b"\n".join((frontend / f).read_bytes() for f in SDK_FILES)
+                return self._send(200, body, "text/javascript")
+            if parts[:1] == ["play"] and len(parts) >= 2:
+                pid = parts[1]
+                if pid not in service.products:
+                    return self._send(404, b"unknown product", "text/plain")
+                if len(parts) == 2 and not url.path.endswith("/"):
+                    self.send_response(301)
+                    self.send_header("Location", f"/play/{pid}/")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                return self._static(service.frontend_dir(pid) or frontend, "/".join(parts[2:]))
+            if root_product and service.frontend_dir(root_product):
+                # single-product mode: the custom build owns "/" (absolute asset paths work);
+                # anything it does not have falls back to the built-in files
+                custom = service.frontend_dir(root_product)
+                rel = url.path.lstrip("/")
+                if self._file(custom, rel) or not self._file(frontend, rel):
+                    return self._static(custom, rel)
+            self._static(frontend, url.path.lstrip("/"))
 
         def do_POST(self):
             parts = [p for p in urlparse(self.path).path.split("/") if p]
@@ -117,18 +150,30 @@ def make_handler(service: GameService, frontend: Path = FRONTEND):
 
             self._handle(route)
 
-        def _static(self, path: str) -> None:
-            rel = "index.html" if path in ("", "/") else path.lstrip("/")
-            target = (frontend / rel).resolve()
-            if not target.is_file() or frontend.resolve() not in target.parents:  # also blocks ../ traversal
+        @staticmethod
+        def _file(base: Path, rel: str) -> Path | None:
+            rel = rel or "index.html"
+            target = (base / rel).resolve()
+            if base.resolve() not in target.parents or not target.is_file():  # blocks ../ traversal
+                return None
+            return target
+
+        def _static(self, base: Path, rel: str) -> None:
+            target = self._file(base, rel)
+            if target is None and "." not in rel.rsplit("/", 1)[-1]:
+                target = self._file(base, "index.html")  # SPA routes
+            if target is None:
                 return self._send(404, b"not found", "text/plain")
             ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+            if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
+                ctype += "; charset=utf-8"
             self._send(200, target.read_bytes(), ctype)
 
     return Handler
 
 
-def serve(service: GameService, host: str = "127.0.0.1", port: int = 8000, verbose: bool = False) -> ThreadingHTTPServer:
-    httpd = ThreadingHTTPServer((host, port), make_handler(service))
+def serve(service: GameService, host: str = "127.0.0.1", port: int = 8000, verbose: bool = False,
+          root_product: str | None = None) -> ThreadingHTTPServer:
+    httpd = ThreadingHTTPServer((host, port), make_handler(service, root_product=root_product))
     httpd.verbose = verbose  # type: ignore[attr-defined]
     return httpd
