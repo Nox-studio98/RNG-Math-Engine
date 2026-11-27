@@ -44,7 +44,11 @@ def par_sheet(cfg: GameConfig, gm: GameMath | None = None) -> str:
     w(f"| Base game (lines + scatter) | {_pct(gm.rtp_base)} | `{gm.rtp_base}` |")
     if cfg.free_spins:
         w(f"| Free-spin feature | {_pct(gm.rtp_feature)} | `{gm.rtp_feature}` |")
-    w(f"| **Total** | **{_pct(gm.rtp)}** | `{gm.rtp}` |\n")
+    w(f"| **Total** | **{_pct(gm.rtp)}** | `{gm.rtp}` |")
+    if gm.capped:
+        w(f"| Max win cap {cfg.max_win_x:,}x: reduction | -{_pct(float(gm.rtp) - gm.rtp_paid, 6)} | numerical |")
+        w(f"| **Total paid (after cap)** | **{_pct(gm.rtp_paid)}** | `{gm.rtp_paid:.12f}` |")
+    w("")
     verdict = "MATCH" if rtp_check == gm.rtp else "MISMATCH — DO NOT SUBMIT"
     w(f"Independent verification: analytic (symbol-count) RTP = `{rtp_check}` → **{verdict}** "
       "with the full-cycle enumeration.\n")
@@ -53,7 +57,11 @@ def par_sheet(cfg: GameConfig, gm: GameMath | None = None) -> str:
     w("| Metric | Value |")
     w("|---|---|")
     w(f"| Hit frequency (any win or feature) | {_pct(gm.hit_frequency, 3)} ({_one_in(gm.hit_frequency)}) |")
-    w(f"| Standard deviation | {gm.std:.4f} |")
+    w(f"| Standard deviation | {gm.std_paid:.4f} |")
+    if gm.capped:
+        p = gm.capped.p_max_win
+        odds = f"P = {p:.3e}, 1 in {1 / p:,.0f}" if p >= 1e-14 else "P < 1e-14, below numerical precision"
+        w(f"| Max win cap | {cfg.max_win_x:,}x total bet ({odds}) |")
     w(f"| Volatility index (95%, 1.96σ) | {gm.volatility_index():.4f} |")
     if cfg.free_spins:
         w(f"| Feature trigger | {_one_in(gm.trigger_probability)} |")
@@ -119,6 +127,9 @@ def par_sheet(cfg: GameConfig, gm: GameMath | None = None) -> str:
         fs = cfg.free_spins
         w(f"- Free spins: awards {dict(sorted(fs.awards.items()))} by scatter count, all wins x{fs.multiplier}, "
           f"retrigger {'on' if fs.retrigger else 'off'}, played at the triggering bet.")
+    if cfg.max_win_x:
+        w(f"- Max win: a round pays at most {cfg.max_win_x:,}x total bet; when reached the round ends "
+          "and remaining free spins are forfeited.")
     w("- Reel stop i shows strip[(i + row) mod length] on rows 0 (top) to rows-1.\n")
 
     w("## 8. Paylines (row index per reel, 0 = top)\n")

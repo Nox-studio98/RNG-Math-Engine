@@ -17,12 +17,25 @@ ISO/IEC 17025 accredited test lab (eCOGRA, GLI, iTech Labs, Gaming Associates).
 | **Simulation** | Plays rounds through the live engine and checks them against the exact math (z-test, confidence interval, per-reel stop uniformity). |
 | **Statistical tests** | Chi-square, serial, gap, monobit, runs, permutation, birthday spacings. Can export raw output for Dieharder / NIST STS / TestU01. |
 | **Audit log** | Hash-chained JSONL. Editing or deleting any record is detected. |
+| **Choosing a jurisdiction** | Profiles for UKGC, Germany GGL, MGA, Curaçao, GENERIC, or your own. A compliance check runs, and the server refuses to start if anything fails. |
+| **Max win cap** | Enforced in the engine, and the RTP after the cap is computed by FFT convolution (accurate to ~1e-12). |
+| **Platform** | Idempotent wallet, recovery after a crash or wallet outage, game recall, sessions, provably fair seed rotation. |
+| **Frontend** | Web UI that renders any game the server sends. It applies the jurisdiction's rules (min round duration, autoplay/turbo, LDW, net position, reality check) and verifies provably fair rounds in the browser. |
 
 ## Install
 
 ```bash
 pip install -e ".[test]"
 ```
+
+## Run the game (frontend + server)
+
+```bash
+python -m slotmath serve --demo
+```
+
+Open http://127.0.0.1:8000, pick a product (game × jurisdiction) and play.
+Details: [`docs/PLATFORM.md`](docs/PLATFORM.md).
 
 ## Usage
 
@@ -61,6 +74,19 @@ python -m slotmath verify games/classic_5x3.json --server-seed <hex> --commitmen
 
 ```bash
 python -m slotmath audit-verify audit.jsonl
+```
+
+```bash
+# Jurisdictions, compliance checks, importing a new math model
+python -m slotmath jurisdictions
+```
+
+```bash
+python -m slotmath compliance products/*.json
+```
+
+```bash
+python -m slotmath import-game my_game.json --jurisdiction UKGC --line-bets 1,2,5,10,25
 ```
 
 ```bash
@@ -107,16 +133,22 @@ slotmath/
   simulate.py   Monte Carlo
   stats.py      statistical tests + RNG output export
   audit.py      hash-chained audit log
+  capped.py     round-win distribution with a max win cap (FFT)
+  jurisdiction.py  jurisdiction profiles, products, compliance check
+  gameserver/   store (SQLite), wallet, service (round lifecycle, recovery), api (HTTP)
+frontend/       index.html, app.js, style.css, pf-verify.js (no build step needed)
+jurisdictions/  market profiles (JSON)
+products/       game × jurisdiction (JSON)
 docs/
   RNG_DESIGN.md       RNG design: seeding, reseeding, period, prediction resistance
   OUTCOME_MAPPING.md  scaling spec, mapping from RNG value to stop to prize
   CERTIFICATION.md    submission checklist + open items
   PAR_classic_5x3.md  PAR sheet of the demo game
+  PLATFORM.md         jurisdiction, wallet, recovery, frontend, API
 ```
 
 ## Before submitting to the lab
 
-See [`docs/CERTIFICATION.md`](docs/CERTIFICATION.md). The main open item is
-**choosing the target jurisdiction(s)**. That decides the min RTP, the max-win
-cap, the RNG requirements and the applicable standard (GLI-19, GLI-11, UKGC,
-MGA…).
+See [`docs/CERTIFICATION.md`](docs/CERTIFICATION.md). The bundled
+jurisdiction profiles have `verified: false`, so **confirm the values with the
+regulator and the testing lab** before going live.

@@ -1,0 +1,23 @@
+{
+  "code": "GENERIC",
+  "name": "Generic baseline (GLI-19 lab scope, no market rules)",
+  "currency": "EUR",
+  "min_rtp": 0.85,
+  "max_win_x": null,
+  "max_stake": null,
+  "max_stake_by_age": [],
+  "min_round_ms": null,
+  "autoplay": true,
+  "turbo": true,
+  "slam_stop": true,
+  "feature_buy": true,
+  "display_net_position": false,
+  "display_session_time": false,
+  "no_ldw_celebration": false,
+  "display_rtp": true,
+  "reality_check_minutes": null,
+  "standards": ["GLI-19"],
+  "notes": "Development baseline. min_rtp 85% is a placeholder, not a regulatory value.",
+  "verified": false,
+  "last_reviewed": "2026-11"
+}

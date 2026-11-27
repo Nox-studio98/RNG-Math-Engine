@@ -1,0 +1,13 @@
+{
+  "id": "classic_5x3_curacao_pf",
+  "game": "../games/classic_5x3_cap5000.json",
+  "jurisdiction": "CW_CGA",
+  "currency": "USD",
+  "line_bets": [1, 2, 5, 10, 25, 50, 100],
+  "default_line_bet": 5,
+  "rng": "provably_fair",
+  "autoplay": true,
+  "turbo": true,
+  "max_autoplay_rounds": 100,
+  "min_round_ms": 1000
+}

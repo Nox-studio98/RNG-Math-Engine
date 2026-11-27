@@ -1,0 +1,23 @@
+{
+  "code": "UKGC",
+  "name": "United Kingdom — Gambling Commission",
+  "currency": "GBP",
+  "min_rtp": null,
+  "max_win_x": null,
+  "max_stake": 500,
+  "max_stake_by_age": [{"max_age": 24, "max_stake": 200}],
+  "min_round_ms": 2500,
+  "autoplay": false,
+  "turbo": false,
+  "slam_stop": false,
+  "feature_buy": false,
+  "display_net_position": true,
+  "display_session_time": true,
+  "no_ldw_celebration": true,
+  "display_rtp": true,
+  "reality_check_minutes": null,
+  "standards": ["UKGC Remote Gambling and Software Technical Standards (RTS)", "GLI-19 (lab test scope)"],
+  "notes": "Online slot design rules: no autoplay, no turbo/slam stop, min 2.5 s game cycle, no celebrating wins <= stake, show net position and elapsed time. Online slot stake limits £5 per spin, £2 for ages 18-24 (2025).",
+  "verified": false,
+  "last_reviewed": "2026-11"
+}

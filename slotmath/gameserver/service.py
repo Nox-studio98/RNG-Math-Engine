@@ -1,0 +1,437 @@
+"""Game service: sessions, rounds, wallet settlement, recovery, recall, provably fair.
+
+Round lifecycle (each step persisted before the next one starts)::
+
+    NEW ──debit ok──► DEBITED (outcome drawn + stored) ──credit ok──► COMPLETED
+     └─no funds / debit error──► VOID (debit rolled back; no outcome was drawn)
+
+* The bet is taken **before** the outcome is drawn, so an outcome is never
+  drawn and then thrown away.
+* Once a round is DEBITED its outcome is final. If the win credit fails (wallet
+  down, crash), ``recover()`` retries it with the same idempotent tx_id until
+  it lands. This runs at start-up and before the player's next spin.
+* The frontend may disconnect mid-presentation. ``unfinished`` in the session
+  state returns the last round not yet acknowledged, so the client can replay
+  it from the start ("game recovery").
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import secrets
+import time
+import uuid
+from dataclasses import dataclass
+from typing import Any, Callable
+
+from ..audit import AuditLog
+from ..config import GameConfig
+from ..engine import RoundOutcome, play_round
+from ..evaluator import SpinOutcome
+from ..gamemath import GameMath
+from ..jurisdiction import Product, check_compliance, compliance_ok
+from ..rng import HmacStream, SystemRNG, commitment
+from .store import Store
+from .wallet import InsufficientFunds, Wallet
+
+
+class ServiceError(Exception):
+    status = 400
+    code = "bad_request"
+
+    def __init__(self, message: str):
+        super().__init__(message)
+        self.message = message
+
+
+class NotFound(ServiceError):
+    status, code = 404, "not_found"
+
+
+class Forbidden(ServiceError):
+    status, code = 403, "forbidden"
+
+
+class TooFast(ServiceError):
+    status, code = 429, "min_round_duration"
+
+
+class NoFunds(ServiceError):
+    status, code = 402, "insufficient_funds"
+
+
+class Pending(ServiceError):
+    status, code = 409, "round_pending"
+
+
+# ------------------------------------------------------------------ views
+def _spin_view(cfg: GameConfig, s: SpinOutcome, money_per_credit: int) -> dict[str, Any]:
+    wins = []
+    for w in s.line_wins:
+        line = cfg.paylines[w.line]
+        wins.append({
+            "line": w.line, "symbol": w.symbol, "count": w.count,
+            "win": w.credits * money_per_credit,
+            "positions": [[line[i], i] for i in range(w.count)],  # [row, reel]
+        })
+    sc_pos = [[r, i] for r, row in enumerate(s.window) for i, sym in enumerate(row) if sym == cfg.scatter]
+    return {
+        "stops": list(s.stops),
+        "window": s.window,
+        "line_wins": wins,
+        "scatter": {"count": s.scatter_count, "win": s.scatter_credits * money_per_credit, "positions": sc_pos},
+        "win": s.total_credits * money_per_credit,
+    }
+
+
+def round_view(cfg: GameConfig, o: RoundOutcome, line_bet: int) -> dict[str, Any]:
+    fs = cfg.free_spins
+    free_cfg = cfg.free_game() if fs else cfg
+    free = []
+    for s in o.free_spins:
+        v = _spin_view(free_cfg, s, line_bet * o.multiplier)
+        v["awarded"] = fs.award(s.scatter_count) if fs and fs.retrigger else 0
+        free.append(v)
+    base = _spin_view(cfg, o.base, line_bet)
+    base["awarded"] = fs.award(o.base.scatter_count) if fs else 0
+    return {
+        "base": base,
+        "free_spins": free,
+        "multiplier": o.multiplier,
+        "win": o.total_credits * line_bet,
+        "max_win_reached": o.max_win_reached,
+    }
+
+
+@dataclass
+class _Loaded:
+    product: Product
+    math: GameMath
+
+
+class GameService:
+    def __init__(
+        self,
+        products: list[Product],
+        store: Store,
+        wallet: Wallet,
+        audit_path: str | None = None,
+        clock: Callable[[], float] = time.time,
+        enforce_compliance: bool = True,
+        demo: bool = False,
+    ):
+        self.store, self.wallet, self.clock, self.demo = store, wallet, clock, demo
+        self.audit = AuditLog(audit_path) if audit_path else None
+        self.products: dict[str, _Loaded] = {}
+        math_cache: dict[str, GameMath] = {}
+        for p in products:
+            fp = p.game.fingerprint()
+            gm = math_cache.get(fp) or GameMath.compute(p.game)
+            math_cache[fp] = gm
+            findings = check_compliance(p, gm)
+            if enforce_compliance and not compliance_ok(findings):
+                bad = "; ".join(f"{f.rule}: {f.detail}" for f in findings if f.status == "FAIL")
+                raise ServiceError(f"product {p.id} fails {p.jurisdiction.code} compliance: {bad}")
+            self.products[p.id] = _Loaded(p, gm)
+        self.recover()
+
+    # ---------------------------------------------------------------- utils
+    def _product(self, pid: str) -> _Loaded:
+        if pid not in self.products:
+            raise NotFound(f"unknown product {pid}")
+        return self.products[pid]
+
+    def _session(self, sid: str):
+        row = self.store.one("SELECT * FROM sessions WHERE id = ?", (sid,))
+        if row is None or not row["active"]:
+            raise NotFound("session not found or closed")
+        return row
+
+    def list_products(self) -> list[dict[str, Any]]:
+        return [
+            {"id": pid, "game": l.product.game.name, "jurisdiction": l.product.jurisdiction.code,
+             "jurisdiction_name": l.product.jurisdiction.name, "currency": l.product.currency,
+             "rng": l.product.rng}
+            for pid, l in self.products.items()
+        ]
+
+    # ------------------------------------------------------------- sessions
+    def open_session(self, player: str, product_id: str, age: int | None = None,
+                     client_seed: str | None = None) -> dict[str, Any]:
+        if not player or len(player) > 64:
+            raise ServiceError("player id required (max 64 chars)")
+        self._product(product_id)
+        sid = secrets.token_urlsafe(24)
+        server_seed = secrets.token_bytes(32)
+        with self.store.tx() as c:
+            c.execute(
+                "INSERT INTO sessions (id, player, product, age, started, client_seed, server_seed, commitment) "
+                "VALUES (?,?,?,?,?,?,?,?)",
+                (sid, player, product_id, age, self.clock(), client_seed or secrets.token_hex(8),
+                 server_seed.hex(), commitment(server_seed)),
+            )
+        return self.session_state(sid)
+
+    def session_state(self, sid: str) -> dict[str, Any]:
+        s = self._session(sid)
+        lp = self._product(s["product"])
+        p, j, cfg, gm = lp.product, lp.product.jurisdiction, lp.product.game, lp.math
+        unfinished = self.store.one(
+            "SELECT id FROM rounds WHERE session = ? AND status IN ('DEBITED','COMPLETED') AND presented = 0 "
+            "ORDER BY created DESC LIMIT 1", (sid,))
+        state = {
+            "session_id": sid,
+            "player": s["player"],
+            "balance": self.wallet.balance(s["player"]),
+            "currency": p.currency,
+            "product": p.id,
+            "jurisdiction": {
+                "code": j.code, "name": j.name, "standards": list(j.standards),
+                "verified": j.verified, "reality_check_minutes": j.reality_check_minutes,
+            },
+            "settings": {
+                "line_bets": list(p.allowed_line_bets(s["age"])),
+                "default_line_bet": p.default_line_bet if p.default_line_bet in p.allowed_line_bets(s["age"])
+                else (p.allowed_line_bets(s["age"]) or [None])[0],
+                "autoplay": p.autoplay_allowed,
+                "max_autoplay_rounds": p.max_autoplay_rounds,
+                "turbo": p.turbo_allowed,
+                "slam_stop": j.slam_stop and p.turbo_allowed,
+                "min_round_ms": p.effective_min_round_ms,
+                "display_net_position": j.display_net_position,
+                "display_session_time": j.display_session_time,
+                "no_ldw_celebration": j.no_ldw_celebration,
+                "display_rtp": j.display_rtp,
+            },
+            "game": self.game_info(p.id),
+            "stats": {
+                "started": s["started"], "now": self.clock(), "rounds": s["rounds"],
+                "total_bet": s["total_bet"], "total_win": s["total_win"],
+                "net_position": s["total_win"] - s["total_bet"],
+            },
+            "provably_fair": None,
+            "demo": self.demo,
+            "unfinished_round": self.get_round(sid, unfinished["id"]) if unfinished else None,
+        }
+        if p.rng == "provably_fair":
+            state["provably_fair"] = {
+                "commitment": s["commitment"], "client_seed": s["client_seed"], "next_nonce": s["nonce"],
+            }
+        return state
+
+    def game_info(self, pid: str) -> dict[str, Any]:
+        lp = self._product(pid)
+        cfg, gm = lp.product.game, lp.math
+        fs = cfg.free_spins
+        return {
+            "name": cfg.name,
+            "fingerprint": cfg.fingerprint(),
+            "reels": cfg.n_reels,
+            "rows": cfg.rows,
+            "reel_lengths": list(cfg.reel_lengths),
+            "strips": [list(s) for s in cfg.reels],
+            "free_strips": [list(s) for s in cfg.free_game().reels] if fs else None,
+            "paylines": [list(l) for l in cfg.paylines],
+            "paytable": {s: {str(k): v for k, v in p.items()} for s, p in cfg.paytable.items()},
+            "wild": cfg.wild,
+            "scatter": cfg.scatter,
+            "scatter_pays": {str(k): v for k, v in cfg.scatter_pays.items()},
+            "free_spins": None if fs is None else {
+                "awards": {str(k): v for k, v in fs.awards.items()},
+                "multiplier": fs.multiplier, "retrigger": fs.retrigger,
+            },
+            "max_win_x": cfg.max_win_x,
+            "rtp": round(gm.rtp_paid, 6),
+            "hit_frequency": round(float(gm.hit_frequency), 6),
+        }
+
+    # ---------------------------------------------------------------- spin
+    def spin(self, sid: str, line_bet: int, request_id: str | None = None) -> dict[str, Any]:
+        s = self._session(sid)
+        lp = self._product(s["product"])
+        p, cfg = lp.product, lp.product.game
+
+        if request_id:  # client retry of the same request -> same round
+            prev = self.store.one("SELECT id FROM rounds WHERE session = ? AND request_id = ?", (sid, request_id))
+            if prev:
+                return self.get_round(sid, prev["id"])
+
+        self.recover(session=sid)
+        if self.store.one("SELECT 1 FROM rounds WHERE session = ? AND status IN ('NEW','DEBITED')", (sid,)):
+            raise Pending("previous round is not settled yet; retry shortly")
+
+        if not isinstance(line_bet, int) or line_bet not in p.allowed_line_bets(s["age"]):
+            raise Forbidden(f"line bet {line_bet} not allowed; allowed: {list(p.allowed_line_bets(s['age']))}")
+        now = self.clock()
+        min_s = p.effective_min_round_ms / 1000
+        if s["last_round_at"] is not None and now - s["last_round_at"] < min_s:
+            raise TooFast(f"minimum round duration is {p.effective_min_round_ms} ms")
+
+        total_bet = p.total_bet(line_bet)
+        rid = str(uuid.uuid4())
+        with self.store.tx() as c:
+            c.execute(
+                "INSERT INTO rounds (id, session, player, product, request_id, status, line_bet, total_bet, config, created) "
+                "VALUES (?,?,?,?,?,'NEW',?,?,?,?)",
+                (rid, sid, s["player"], p.id, request_id, line_bet, total_bet, cfg.fingerprint(), now),
+            )
+            c.execute("UPDATE sessions SET last_round_at = ? WHERE id = ?", (now, sid))
+
+        # 1) take the bet
+        try:
+            self.wallet.debit(s["player"], total_bet, f"bet:{rid}", rid)
+        except InsufficientFunds:
+            self._void(rid, "insufficient_funds")
+            raise NoFunds("insufficient funds")
+        except Exception:
+            try:
+                self.wallet.rollback(s["player"], f"bet:{rid}", rid)
+                self._void(rid, "debit_failed")
+            except Exception:
+                pass  # stays NEW; recover() resolves it
+            raise ServiceError("wallet unavailable, bet not placed")
+
+        # 2) draw and store the outcome (final from here on)
+        nonce = comm = None
+        with self.store.tx() as c:
+            if p.rng == "provably_fair":
+                row = c.execute("SELECT server_seed, client_seed, nonce, commitment FROM sessions WHERE id = ?",
+                                (sid,)).fetchone()
+                nonce, comm = row["nonce"], row["commitment"]
+                rng = HmacStream(bytes.fromhex(row["server_seed"]), row["client_seed"], nonce)
+                c.execute("UPDATE sessions SET nonce = nonce + 1 WHERE id = ?", (sid,))
+            else:
+                rng = SystemRNG()
+            outcome = play_round(cfg, rng)
+            view = round_view(cfg, outcome, line_bet)
+            c.execute(
+                "UPDATE rounds SET status='DEBITED', outcome=?, win=?, nonce=?, commitment=? WHERE id=?",
+                (json.dumps(view), view["win"], nonce, comm, rid),
+            )
+
+        # 3) pay the win (retried by recover() if it fails)
+        self._settle(rid)
+        return self.get_round(sid, rid)
+
+    def _void(self, rid: str, reason: str) -> None:
+        with self.store.tx() as c:
+            c.execute("UPDATE rounds SET status='VOID', void_reason=?, completed=? WHERE id=?", (reason, self.clock(), rid))
+
+    def _settle(self, rid: str) -> bool:
+        r = self.store.one("SELECT * FROM rounds WHERE id = ?", (rid,))
+        if r is None or r["status"] != "DEBITED":
+            return False
+        try:
+            if r["win"]:
+                self.wallet.credit(r["player"], r["win"], f"win:{rid}", rid)
+        except Exception:  # wallet down / timeout: round stays DEBITED, retried by recover()
+            return False
+        with self.store.tx() as c:
+            c.execute("UPDATE rounds SET status='COMPLETED', completed=? WHERE id=? AND status='DEBITED'", (self.clock(), rid))
+            c.execute("UPDATE sessions SET rounds = rounds + 1, total_bet = total_bet + ?, total_win = total_win + ? "
+                      "WHERE id = ?", (r["total_bet"], r["win"], r["session"]))
+        if self.audit:
+            s = self.store.one("SELECT client_seed FROM sessions WHERE id = ?", (r["session"],))
+            view = json.loads(r["outcome"])
+            rec = {
+                "round_id": rid, "ts": self.clock(), "config": r["config"], "product": r["product"],
+                "player_hash": hashlib.sha256(r["player"].encode()).hexdigest()[:16],
+                "rng": "provably_fair" if r["nonce"] is not None else "system",
+                "commitment": r["commitment"], "client_seed": s["client_seed"] if r["nonce"] is not None else None,
+                "nonce": r["nonce"], "line_bet": r["line_bet"], "total_bet": r["total_bet"], "win": r["win"],
+                "base_stops": view["base"]["stops"], "free_stops": [f["stops"] for f in view["free_spins"]],
+                "max_win_reached": view["max_win_reached"],
+            }
+            self.audit.append(rec)
+        return True
+
+    def recover(self, session: str | None = None) -> dict[str, int]:
+        """Settle DEBITED rounds and resolve NEW rounds left by a crash."""
+        q = "SELECT id, player, status FROM rounds WHERE status IN ('NEW','DEBITED')"
+        args: tuple = ()
+        if session:
+            q += " AND session = ?"
+            args = (session,)
+        done = {"settled": 0, "voided": 0, "still_pending": 0}
+        for r in self.store.all(q, args):
+            if r["status"] == "DEBITED":
+                ok = self._settle(r["id"])
+                done["settled" if ok else "still_pending"] += 1
+            else:  # NEW: crash between insert and outcome -> refund any debit, void
+                try:
+                    self.wallet.rollback(r["player"], f"bet:{r['id']}", r["id"])
+                    self._void(r["id"], "recovered_before_outcome")
+                    done["voided"] += 1
+                except Exception:
+                    done["still_pending"] += 1
+        return done
+
+    # ------------------------------------------------------ recall / ack
+    def _round_dict(self, r) -> dict[str, Any]:
+        s = self.store.one("SELECT player FROM sessions WHERE id = ?", (r["session"],))
+        d = {
+            "round_id": r["id"], "status": r["status"], "void_reason": r["void_reason"],
+            "created": r["created"], "completed": r["completed"],
+            "line_bet": r["line_bet"], "total_bet": r["total_bet"], "win": r["win"],
+            "nonce": r["nonce"], "commitment": r["commitment"], "config": r["config"],
+            "presented": bool(r["presented"]),
+            "balance": self.wallet.balance(s["player"]) if s else None,
+        }
+        if r["outcome"]:
+            d.update(json.loads(r["outcome"]))
+        return d
+
+    def get_round(self, sid: str, rid: str) -> dict[str, Any]:
+        r = self.store.one("SELECT * FROM rounds WHERE id = ? AND session = ?", (rid, sid))
+        if r is None:
+            raise NotFound("round not found")
+        return self._round_dict(r)
+
+    def ack(self, sid: str, rid: str) -> None:
+        self._session(sid)
+        with self.store.tx() as c:
+            c.execute("UPDATE rounds SET presented = 1 WHERE id = ? AND session = ?", (rid, sid))
+
+    def history(self, sid: str, limit: int = 20) -> list[dict[str, Any]]:
+        """Last-game recall for the session's player (all their sessions on this product)."""
+        s = self._session(sid)
+        rows = self.store.all(
+            "SELECT * FROM rounds WHERE player = ? AND product = ? AND status != 'NEW' ORDER BY created DESC LIMIT ?",
+            (s["player"], s["product"], max(1, min(int(limit), 100))))
+        return [self._round_dict(r) for r in rows]
+
+    # ------------------------------------------------------ provably fair
+    def rotate_seed(self, sid: str, client_seed: str | None = None) -> dict[str, Any]:
+        s = self._session(sid)
+        if self._product(s["product"]).product.rng != "provably_fair":
+            raise Forbidden("product is not provably fair")
+        if client_seed is not None and not (1 <= len(client_seed) <= 64):
+            raise ServiceError("client seed must be 1..64 characters")
+        self.recover(session=sid)
+        if self.store.one("SELECT 1 FROM rounds WHERE session = ? AND status IN ('NEW','DEBITED')", (sid,)):
+            raise Pending("cannot rotate while a round is unsettled")
+        new_seed = secrets.token_bytes(32)
+        with self.store.tx() as c:
+            c.execute("INSERT INTO seeds_revealed VALUES (?,?,?,?,?,?)",
+                      (sid, s["commitment"], s["server_seed"], s["client_seed"], s["nonce"], self.clock()))
+            c.execute("UPDATE sessions SET server_seed=?, commitment=?, client_seed=?, nonce=0 WHERE id=?",
+                      (new_seed.hex(), commitment(new_seed), client_seed or s["client_seed"], sid))
+        return {
+            "revealed": {"server_seed": s["server_seed"], "commitment": s["commitment"],
+                         "client_seed": s["client_seed"], "nonces_used": s["nonce"]},
+            "next": {"commitment": commitment(new_seed), "client_seed": client_seed or s["client_seed"], "next_nonce": 0},
+        }
+
+    def revealed_seeds(self, sid: str) -> list[dict[str, Any]]:
+        self._session(sid)
+        return [dict(r) for r in self.store.all("SELECT * FROM seeds_revealed WHERE session = ? ORDER BY revealed", (sid,))]
+
+    # --------------------------------------------------------------- demo
+    def demo_deposit(self, sid: str, amount: int) -> int:
+        if not self.demo:
+            raise Forbidden("deposits are handled by the operator wallet")
+        if not isinstance(amount, int) or not 0 < amount <= 1_000_000:
+            raise ServiceError("amount must be 1..1000000 minor units")
+        s = self._session(sid)
+        return self.wallet.deposit(s["player"], amount, f"dep:{uuid.uuid4()}")  # type: ignore[attr-defined]

@@ -28,6 +28,12 @@ Free spins (optional ``free_spins`` block)
 * Every free spin win (lines and scatter) is multiplied by ``multiplier``.
 * Free spins play at the triggering line bet, on ``reels`` if given, otherwise
   on the base reels.
+
+Max win cap (optional ``max_win_x``)
+------------------------------------
+* A round (base spin + all free spins) pays at most ``max_win_x`` x total bet.
+  When the cap is reached the round ends immediately (remaining free spins are
+  forfeited) and exactly the cap is paid.
 """
 
 from __future__ import annotations
@@ -75,6 +81,7 @@ class GameConfig:
     scatter: str | None = None
     scatter_pays: dict[int, int] = field(default_factory=dict)
     free_spins: FreeSpins | None = None
+    max_win_x: int | None = None  # round win cap, x total bet (None = uncapped)
 
     # ------------------------------------------------------------------ build
     @classmethod
@@ -93,6 +100,7 @@ class GameConfig:
                 scatter=data.get("scatter"),
                 scatter_pays={int(k): int(v) for k, v in data.get("scatter_pays", {}).items()},
                 free_spins=_parse_free_spins(data.get("free_spins")),
+                max_win_x=int(data["max_win_x"]) if data.get("max_win_x") is not None else None,
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise ConfigError(f"malformed config: {exc!r}") from exc
@@ -115,6 +123,7 @@ class GameConfig:
             "scatter": self.scatter,
             "scatter_pays": {str(k): v for k, v in sorted(self.scatter_pays.items())},
             **({"free_spins": self.free_spins.to_dict()} if self.free_spins else {}),
+            **({"max_win_x": self.max_win_x} if self.max_win_x is not None else {}),
         }
 
     # ------------------------------------------------------------- properties
@@ -155,6 +164,11 @@ class GameConfig:
             raise ValueError("game has no free spins")
         reels = self.free_spins.reels if self.free_spins.reels is not None else self.reels
         return replace(self, name=self.name + " [free spins]", reels=reels, free_spins=None)
+
+    @property
+    def cap_credits(self) -> int | None:
+        """Round win cap in credits (line-bet units)."""
+        return None if self.max_win_x is None else self.max_win_x * self.n_lines
 
     def line_pay(self, symbol: str, count: int) -> int:
         return self.paytable.get(symbol, {}).get(count, 0)
@@ -215,6 +229,9 @@ class GameConfig:
                     errors.append(f"scatter_pays: negative pay {pay}")
         elif self.scatter_pays:
             errors.append("scatter_pays given but no scatter symbol defined")
+
+        if self.max_win_x is not None and self.max_win_x < 1:
+            errors.append("max_win_x must be >= 1")
 
         fs = self.free_spins
         if fs is not None:

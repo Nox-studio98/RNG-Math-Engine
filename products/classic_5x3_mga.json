@@ -1,0 +1,13 @@
+{
+  "id": "classic_5x3_mga",
+  "game": "../games/classic_5x3.json",
+  "jurisdiction": "MGA",
+  "currency": "EUR",
+  "line_bets": [1, 2, 5, 10, 25, 50, 100],
+  "default_line_bet": 5,
+  "rng": "system",
+  "autoplay": true,
+  "turbo": true,
+  "max_autoplay_rounds": 100,
+  "min_round_ms": 1000
+}

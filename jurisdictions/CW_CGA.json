@@ -1,0 +1,23 @@
+{
+  "code": "CW_CGA",
+  "name": "Curaçao Gaming Authority",
+  "currency": "USD",
+  "min_rtp": null,
+  "max_win_x": null,
+  "max_stake": null,
+  "max_stake_by_age": [],
+  "min_round_ms": null,
+  "autoplay": true,
+  "turbo": true,
+  "slam_stop": true,
+  "feature_buy": true,
+  "display_net_position": false,
+  "display_session_time": false,
+  "no_ldw_celebration": false,
+  "display_rtp": true,
+  "reality_check_minutes": null,
+  "standards": ["CGA licence conditions (LOK)", "RNG certificate from an accredited lab"],
+  "notes": "No numeric limits pre-filled: confirm with the licence conditions and the testing lab.",
+  "verified": false,
+  "last_reviewed": "2026-11"
+}

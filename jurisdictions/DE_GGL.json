@@ -1,0 +1,23 @@
+{
+  "code": "DE_GGL",
+  "name": "Germany — Gemeinsame Glücksspielbehörde der Länder (GlüStV 2021)",
+  "currency": "EUR",
+  "min_rtp": null,
+  "max_win_x": null,
+  "max_stake": 100,
+  "max_stake_by_age": [],
+  "min_round_ms": 5000,
+  "autoplay": false,
+  "turbo": false,
+  "slam_stop": false,
+  "feature_buy": false,
+  "display_net_position": true,
+  "display_session_time": true,
+  "no_ldw_celebration": false,
+  "display_rtp": true,
+  "reality_check_minutes": 60,
+  "standards": ["GlüStV 2021 virtual slot machine rules", "GLI-19 (lab test scope)"],
+  "notes": "Virtual slots: max €1 stake per spin, min 5 s per game, no autoplay, no jackpots, no feature buy. Deposit limits and the cross-operator panel are platform/operator obligations.",
+  "verified": false,
+  "last_reviewed": "2026-11"
+}

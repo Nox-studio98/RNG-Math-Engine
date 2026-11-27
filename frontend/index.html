@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Slot Math Engine</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Lobby: chọn game x khu vực pháp lý -->
+  <section id="lobby" class="screen">
+    <div class="lobby-card">
+      <h1>Slot Math Engine</h1>
+      <p class="muted">Chọn sản phẩm (game × khu vực pháp lý) để bắt đầu.</p>
+      <div id="products" class="products" role="radiogroup" aria-label="Sản phẩm"></div>
+      <div class="form-row">
+        <label>Mã người chơi <input id="player" value="demo-player" maxlength="64"></label>
+        <label>Tuổi <input id="age" type="number" min="18" max="120" placeholder="tuỳ chọn"></label>
+      </div>
+      <label class="pf-only hidden">Client seed <input id="client-seed" maxlength="64" placeholder="để trống = ngẫu nhiên"></label>
+      <button id="start" class="btn primary">Bắt đầu</button>
+      <p id="lobby-error" class="error" role="alert"></p>
+    </div>
+  </section>
+
+  <!-- Game -->
+  <section id="game" class="screen hidden">
+    <header class="topbar">
+      <button id="back" class="btn ghost" title="Về sảnh">←</button>
+      <div class="title">
+        <strong id="game-name"></strong>
+        <span id="juris-badge" class="badge"></span>
+        <span id="rtp-badge" class="badge subtle"></span>
+      </div>
+      <div class="session-info">
+        <span id="session-time" class="hidden"></span>
+        <span id="net-position" class="hidden"></span>
+      </div>
+    </header>
+
+    <div id="banner" class="banner hidden" role="status"></div>
+
+    <div class="stage">
+      <div id="reels" class="reels" aria-live="polite"></div>
+      <svg id="lines-overlay" class="lines-overlay" aria-hidden="true"></svg>
+      <div id="win-pop" class="win-pop hidden"></div>
+    </div>
+
+    <div id="fs-bar" class="fs-bar hidden"></div>
+    <div id="win-info" class="win-info" aria-live="polite">&nbsp;</div>
+
+    <footer class="controls">
+      <div class="meter"><span class="lbl">Số dư</span><span id="balance">0</span></div>
+      <div class="bet">
+        <button id="bet-down" class="btn round" aria-label="Giảm cược">−</button>
+        <div class="meter"><span class="lbl">Tổng cược</span><span id="bet">0</span></div>
+        <button id="bet-up" class="btn round" aria-label="Tăng cược">+</button>
+      </div>
+      <button id="spin" class="btn spin" aria-label="Quay">QUAY</button>
+      <div class="meter"><span class="lbl">Thắng</span><span id="win">0</span></div>
+      <div class="extras">
+        <button id="autoplay" class="btn small hidden">Tự quay</button>
+        <label id="turbo-wrap" class="toggle hidden"><input id="turbo" type="checkbox"> Turbo</label>
+        <button id="deposit" class="btn small hidden">+ Nạp demo</button>
+      </div>
+    </footer>
+
+    <nav class="tabs">
+      <button data-panel="paytable" class="btn small">Bảng thưởng</button>
+      <button data-panel="history" class="btn small">Lịch sử</button>
+      <button data-panel="fair" class="btn small pf-only hidden">Provably fair</button>
+      <button data-panel="rules" class="btn small">Thông tin pháp lý</button>
+    </nav>
+  </section>
+
+  <!-- Panels -->
+  <div id="panel" class="panel hidden" role="dialog" aria-modal="true">
+    <div class="panel-card">
+      <button id="panel-close" class="btn ghost close" aria-label="Đóng">✕</button>
+      <div id="panel-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="alert"></div>
+
+  <script src="pf-verify.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

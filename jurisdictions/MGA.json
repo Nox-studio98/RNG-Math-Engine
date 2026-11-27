@@ -1,0 +1,23 @@
+{
+  "code": "MGA",
+  "name": "Malta Gaming Authority",
+  "currency": "EUR",
+  "min_rtp": null,
+  "max_win_x": null,
+  "max_stake": null,
+  "max_stake_by_age": [],
+  "min_round_ms": null,
+  "autoplay": true,
+  "turbo": true,
+  "slam_stop": true,
+  "feature_buy": true,
+  "display_net_position": false,
+  "display_session_time": false,
+  "no_ldw_celebration": false,
+  "display_rtp": true,
+  "reality_check_minutes": 60,
+  "standards": ["MGA technical requirements (confirm current directive with lab)", "GLI-19 (lab test scope)"],
+  "notes": "No numeric limits pre-filled: confirm game-level requirements with the testing lab and the licence conditions.",
+  "verified": false,
+  "last_reviewed": "2026-11"
+}

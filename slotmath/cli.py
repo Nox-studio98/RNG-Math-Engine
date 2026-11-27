@@ -49,6 +49,9 @@ def cmd_analyze(a) -> int:
     if cfg.free_spins:
         print(f"  RTP feature   {float(gm.rtp_feature) * 100:.4f}%")
         print(f"  trigger       1 in {float(1 / gm.trigger_probability):,.2f}")
+    if gm.capped:
+        print(f"  RTP paid      {gm.rtp_paid * 100:.4f}%   (after {cfg.max_win_x:,}x cap, "
+              f"P(cap)={'%.3e' % gm.capped.p_max_win if gm.capped.p_max_win >= 1e-14 else '< 1e-14'})")
     print(f"  hit frequency {float(gm.hit_frequency) * 100:.3f}%")
     print(f"  std dev       {gm.std:.4f}   VI(95%) {gm.volatility_index():.3f}")
     print(f"  max base win  {float(gm.base.max_win):,.2f}x")
@@ -57,7 +60,7 @@ def cmd_analyze(a) -> int:
             fh.write(par_sheet(cfg, gm))
         print(f"PAR sheet written to {a.out}")
     if a.target is not None:
-        ok = abs(float(gm.rtp) - a.target) <= a.tolerance
+        ok = abs(gm.rtp_paid - a.target) <= a.tolerance
         print(f"target RTP {a.target:.4%} ± {a.tolerance:.4%}: {'PASS' if ok else 'FAIL'}")
         return 0 if ok else 1
     return 0
@@ -71,10 +74,10 @@ def cmd_simulate(a) -> int:
     sim = simulate(cfg, rng, a.rounds, progress=_progress("simulating"))
     dt = time.time() - t
     lo, hi = sim.confidence_interval()
-    z = sim.z_score(gm.rtp, gm.std)
+    z = sim.z_score(gm.rtp_paid, gm.std_paid)
     print(f"rounds {sim.spins:,} in {dt:.1f}s ({sim.spins / dt:,.0f}/s), rng={a.rng}")
     print(f"  simulated RTP {sim.rtp * 100:.4f}%   99% CI [{lo * 100:.4f}%, {hi * 100:.4f}%]")
-    print(f"  exact RTP     {float(gm.rtp) * 100:.4f}%   z = {z:+.3f}")
+    print(f"  exact RTP     {gm.rtp_paid * 100:.4f}%   z = {z:+.3f}")
     print(f"  hit freq      {sim.hit_frequency * 100:.3f}% (exact {float(gm.hit_frequency) * 100:.3f}%)")
     if cfg.free_spins:
         print(f"  feature RTP   {sim.rtp_feature * 100:.4f}% (exact {float(gm.rtp_feature) * 100:.4f}%)")
@@ -182,6 +185,121 @@ def cmd_manifest(a) -> int:
     return 0
 
 
+def cmd_jurisdictions(a) -> int:
+    from .jurisdiction import list_jurisdictions
+
+    for j in list_jurisdictions():
+        lim = []
+        if j.min_rtp is not None:
+            lim.append(f"min RTP {j.min_rtp:.0%}")
+        if j.max_stake is not None:
+            lim.append(f"max stake {j.max_stake} {j.currency} minor")
+        if j.min_round_ms:
+            lim.append(f"min round {j.min_round_ms} ms")
+        if j.max_win_x:
+            lim.append(f"max win {j.max_win_x}x")
+        if not j.autoplay:
+            lim.append("no autoplay")
+        if not j.turbo:
+            lim.append("no turbo")
+        flag = "" if j.verified else "  [unverified]"
+        print(f"{j.code:8s} {j.name}{flag}\n         {', '.join(lim) or 'no numeric limits set'}")
+    return 0
+
+
+def _print_findings(findings) -> bool:
+    from .jurisdiction import compliance_ok
+
+    for f in findings:
+        print(f"  [{f.status:4s}] {f.rule:24s} {f.detail}")
+    ok = compliance_ok(findings)
+    print("COMPLIANCE:", "PASS" if ok else "FAIL")
+    return ok
+
+
+def cmd_compliance(a) -> int:
+    from .jurisdiction import Product, check_compliance
+
+    ok = True
+    for path in a.products:
+        p = Product.load(path)
+        print(f"== {p.id}: {p.game.name} in {p.jurisdiction.name}")
+        ok &= _print_findings(check_compliance(p))
+    return 0 if ok else 1
+
+
+def cmd_import(a) -> int:
+    """Import a math model: validate, canonicalise, exact math, PAR sheet, product file, compliance."""
+    from pathlib import Path
+
+    from .jurisdiction import Product, check_compliance, load_jurisdiction
+
+    root = Path(a.root) if a.root else Path(__file__).resolve().parent.parent
+    for sub_dir in ("games", "docs", "products"):
+        (root / sub_dir).mkdir(parents=True, exist_ok=True)
+    cfg = GameConfig.load(a.file)
+    game_id = a.id or Path(a.file).stem
+    if not game_id.replace("_", "").replace("-", "").isalnum():
+        raise ValueError("game id may only contain letters, digits, '-' and '_'")
+    juris = load_jurisdiction(a.jurisdiction)
+    game_path = root / "games" / f"{game_id}.json"
+    if game_path.exists() and not a.force and GameConfig.load(game_path).fingerprint() != cfg.fingerprint():
+        raise ValueError(f"{game_path} exists with different math; use --force or another --id")
+    game_path.write_text(dump_config(cfg) + "\n", encoding="utf-8")
+    print(f"game     {game_path.relative_to(root)}  fingerprint {cfg.fingerprint()[:16]}")
+
+    gm = GameMath.compute(cfg, progress=_progress("full cycle"))
+    par_path = root / "docs" / f"PAR_{game_id}.md"
+    par_path.write_text(par_sheet(cfg, gm), encoding="utf-8")
+    print(f"PAR      {par_path.relative_to(root)}  RTP {gm.rtp_paid:.4%}")
+
+    line_bets = [int(x) for x in a.line_bets.split(",")]
+    limit = juris.max_stake
+    if limit is not None:
+        line_bets = [b for b in line_bets if b * cfg.n_lines <= limit] or line_bets[:1]
+    prod = {
+        "id": f"{game_id}_{juris.code.lower()}",
+        "game": f"../games/{game_id}.json",
+        "jurisdiction": juris.code,
+        "currency": juris.currency,
+        "line_bets": line_bets,
+        "default_line_bet": line_bets[0],
+        "rng": a.rng,
+        "autoplay": juris.autoplay,
+        "turbo": juris.turbo,
+        "min_round_ms": juris.min_round_ms or 0,
+    }
+    prod_path = root / "products" / f"{prod['id']}.json"
+    prod_path.write_text(json.dumps(prod, indent=2) + "\n", encoding="utf-8")
+    print(f"product  {prod_path.relative_to(root)}")
+    return 0 if _print_findings(check_compliance(Product.load(prod_path), gm)) else 1
+
+
+def cmd_serve(a) -> int:
+    import glob
+
+    from .gameserver.api import serve
+    from .gameserver.service import GameService
+    from .gameserver.store import Store
+    from .gameserver.wallet import LocalWallet
+    from .jurisdiction import Product
+
+    paths = a.products or sorted(glob.glob(str(__import__("pathlib").Path(__file__).resolve().parent.parent / "products" / "*.json")))
+    products = [Product.load(p) for p in paths]
+    store = Store(a.db)
+    print(f"loading {len(products)} product(s), computing math + compliance...")
+    svc = GameService(products, store, LocalWallet(store), audit_path=a.audit, demo=a.demo)
+    for p in svc.list_products():
+        print(f"  {p['id']:28s} {p['jurisdiction']:8s} {p['rng']}")
+    httpd = serve(svc, a.host, a.port, a.verbose)
+    print(f"serving on http://{a.host}:{a.port}  (demo={'on' if a.demo else 'off'})")
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="slotmath", description="Fair RNG + exact slot math")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -244,6 +362,33 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("manifest", help="SHA-256 of source files and game configs (build identification)")
     s.add_argument("configs", nargs="*")
     s.set_defaults(fn=cmd_manifest)
+
+    s = sub.add_parser("jurisdictions", help="list jurisdiction profiles")
+    s.set_defaults(fn=cmd_jurisdictions)
+
+    s = sub.add_parser("compliance", help="check product(s) against their jurisdiction")
+    s.add_argument("products", nargs="+")
+    s.set_defaults(fn=cmd_compliance)
+
+    s = sub.add_parser("import-game", help="import a math model and create a product for a jurisdiction")
+    s.add_argument("file")
+    s.add_argument("--jurisdiction", required=True, help="profile code (see `jurisdictions`) or path")
+    s.add_argument("--id", help="game id (default: file name)")
+    s.add_argument("--line-bets", default="1,2,5,10,25", help="comma-separated line bets, minor units")
+    s.add_argument("--rng", choices=["system", "provably_fair"], default="system")
+    s.add_argument("--force", action="store_true")
+    s.add_argument("--root", help="project root to write games/, docs/, products/ (default: this repo)")
+    s.set_defaults(fn=cmd_import)
+
+    s = sub.add_parser("serve", help="run the game server + web frontend")
+    s.add_argument("products", nargs="*", help="product files (default: products/*.json)")
+    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--port", type=int, default=8000)
+    s.add_argument("--db", default="slotmath.db")
+    s.add_argument("--audit", default="audit.jsonl")
+    s.add_argument("--demo", action="store_true", help="enable demo deposits (no real wallet)")
+    s.add_argument("--verbose", action="store_true")
+    s.set_defaults(fn=cmd_serve)
 
     a = p.parse_args(argv)
     try:

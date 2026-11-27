@@ -16,8 +16,10 @@ labs and standards it accepts.
 | Statistical randomness (Diehard-style, distribution checks) | `slotmath rngtest`, `slotmath export-rng` for the lab's own Dieharder / NIST STS / TestU01 runs | Ready. The lab will run its own suites on large samples (for example 10^8 to 10^9 values). |
 | Reel mapping, paytable, feature logic | `slotmath/evaluator.py`, `slotmath/engine.py`, tests in `tests/test_math.py` | Ready for this game type (lines + scatter + free spins) |
 | RTP accuracy | PAR sheet: exact rational RTP from full-cycle enumeration, cross-checked by an independent analytic method (must say MATCH). Monte Carlo through the live engine with a z-test. | Ready |
-| Audit logs / game recall | `slotmath/audit.py` (hash-chained JSONL with every stop) | Library ready. Needs persistence in the operator's platform (DB/WORM storage). |
-| Jurisdictional rules | See §3 | **Open: needs target jurisdiction(s)** |
+| Audit logs / game recall | `slotmath/audit.py` (hash-chained JSONL with every stop), `GET /api/history`, history panel in the frontend | Ready. Production should ship the audit log to WORM storage. |
+| Jurisdictional rules | `jurisdictions/*.json`, `slotmath/jurisdiction.py`, `slotmath compliance`, enforcement table in `docs/PLATFORM.md` | Implemented. **Profile values must be confirmed** (`verified: false`). |
+| Game recovery / interrupted rounds | `slotmath/gameserver/service.py` (round state machine, `recover()`), frontend replay | Ready |
+| Max win cap | `max_win_x` in the game config, engine + `slotmath/capped.py` | Ready |
 
 ## 2. Submission package checklist
 
@@ -43,16 +45,15 @@ labs and standards it accepts.
 
 ## 3. Open items to decide before submission
 
-These depend on the target market and are **not** implemented yet:
-
-* **Target jurisdiction(s)** decide: minimum RTP, maximum win cap per round,
-  maximum bet, spin speed or auto-play limits, RTP display rules, and whether a
-  hardware or certified RNG module is required.
-* **Max-win cap**: if the market requires one, add it to the engine **and** to
-  the math. A cap changes the RTP, so the PAR sheet must model it.
-* **Game recovery** (interrupted rounds), **last-game recall** UI, and
-  **session/wallet integration** belong to the operator's platform. The audit
-  record has the data needed for both.
+* **Confirm jurisdiction profile values** with the regulator and the lab, then
+  set `verified: true`. Add any rules the profile doesn't model yet (for
+  example, ones specific to a market's licence conditions).
+* **Operator wallet adapter**: implement the `Wallet` interface against the
+  operator's API (idempotent by `tx_id`).
+* **Operator authentication**: the server is meant to run behind the operator
+  gateway (TLS, session tokens, rate limiting).
+* **Hardware or certified RNG module**, if the jurisdiction requires one: wrap
+  it with the same `randbelow(n)` interface.
 * **Multiple RTP variants** (for example 94% / 96%): ship one config per
   variant. Each config has its own fingerprint and PAR sheet.
 * **Runtime**: some labs prefer or require a compiled build. Python is fine as

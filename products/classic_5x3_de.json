@@ -1,0 +1,12 @@
+{
+  "id": "classic_5x3_de",
+  "game": "../games/classic_5x3.json",
+  "jurisdiction": "DE_GGL",
+  "currency": "EUR",
+  "line_bets": [1, 2, 5],
+  "default_line_bet": 1,
+  "rng": "system",
+  "autoplay": false,
+  "turbo": false,
+  "min_round_ms": 5000
+}

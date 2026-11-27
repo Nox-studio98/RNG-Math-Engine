@@ -4,3 +4,7 @@ __pycache__/
 .pytest_cache/
 *.bin
 audit*.jsonl
+*.db
+*.db-wal
+*.db-shm
+slotmath.db*

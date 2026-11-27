@@ -25,8 +25,10 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import cached_property
 
 from .analysis import FullCycleResult, analytic, full_cycle, scatter_distribution
+from .capped import CappedResult, capped_distribution
 from .config import GameConfig
 
 
@@ -148,11 +150,28 @@ class GameMath:
             return Fraction(0)
         return self.rtp_feature / b.p_trigger
 
+    # ------------------------------------------------- max win cap (if any)
+    @cached_property
+    def capped(self) -> CappedResult | None:
+        """Distribution of the paid round win under the max win cap (None if uncapped)."""
+        if self.cfg.cap_credits is None:
+            return None
+        return capped_distribution(self.cfg, self.base, self.free, self.cfg.cap_credits)
+
+    @property
+    def rtp_paid(self) -> float:
+        """RTP actually paid: after the max win cap if there is one, else the exact RTP."""
+        return self.capped.rtp if self.capped else float(self.rtp)
+
+    @property
+    def std_paid(self) -> float:
+        return self.capped.std if self.capped else self.std
+
     def volatility_index(self, z: float = 1.96) -> float:
-        return z * self.std
+        return z * self.std_paid
 
     def spins_for_precision(self, half_width: float = 0.001, z: float = 2.576) -> int:
-        return math.ceil((z * self.std / half_width) ** 2)
+        return math.ceil((z * self.std_paid / half_width) ** 2)
 
 
 def analytic_rtp(cfg: GameConfig) -> Fraction:

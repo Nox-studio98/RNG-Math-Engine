@@ -23,7 +23,8 @@ class RoundOutcome:
     base: SpinOutcome
     free_spins: tuple[SpinOutcome, ...]
     multiplier: int
-    capped: bool = False
+    capped: bool = False                 # safety stop on free-spin count (should never happen)
+    cap_credits: int | None = None       # max win cap in credits, if the game has one
 
     @property
     def base_credits(self) -> int:
@@ -34,20 +35,32 @@ class RoundOutcome:
         return self.multiplier * sum(s.total_credits for s in self.free_spins)
 
     @property
-    def total_credits(self) -> int:
-        """Total win in line-bet units."""
+    def raw_credits(self) -> int:
         return self.base_credits + self.free_credits
+
+    @property
+    def max_win_reached(self) -> bool:
+        return self.cap_credits is not None and self.raw_credits >= self.cap_credits
+
+    @property
+    def total_credits(self) -> int:
+        """Total win in line-bet units (after the max win cap)."""
+        if self.cap_credits is not None:
+            return min(self.raw_credits, self.cap_credits)
+        return self.raw_credits
 
 
 def play_round(cfg: GameConfig, rng: RNG, free_cfg: GameConfig | None = None) -> RoundOutcome:
+    cap = cfg.cap_credits
     base = evaluate_spin(cfg, draw_stops(rng, cfg.reel_lengths))
     fs = cfg.free_spins
-    if fs is None:
-        return RoundOutcome(base, (), 1)
+    if fs is None or (cap is not None and base.total_credits >= cap):
+        return RoundOutcome(base, (), fs.multiplier if fs else 1, cap_credits=cap)
     free_cfg = free_cfg or cfg.free_game()
     remaining = fs.award(base.scatter_count)
     spins: list[SpinOutcome] = []
     capped = False
+    won = base.total_credits
     while remaining > 0:
         if len(spins) >= MAX_FREE_SPINS_PER_ROUND:
             capped = True
@@ -55,9 +68,12 @@ def play_round(cfg: GameConfig, rng: RNG, free_cfg: GameConfig | None = None) ->
         remaining -= 1
         out = evaluate_spin(free_cfg, draw_stops(rng, free_cfg.reel_lengths))
         spins.append(out)
+        won += fs.multiplier * out.total_credits
+        if cap is not None and won >= cap:
+            break  # max win reached: round ends, remaining free spins forfeited
         if fs.retrigger:
             remaining += fs.award(out.scatter_count)
-    return RoundOutcome(base, tuple(spins), fs.multiplier, capped)
+    return RoundOutcome(base, tuple(spins), fs.multiplier, capped, cap)
 
 
 @dataclass(frozen=True)
