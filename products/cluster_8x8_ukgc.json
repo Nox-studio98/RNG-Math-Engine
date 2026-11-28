@@ -1,0 +1,13 @@
+{
+  "id": "cluster_8x8_ukgc",
+  "game": "../games/cluster_8x8.json",
+  "jurisdiction": "UKGC",
+  "provider": "own_rgs",
+  "currency": "GBP",
+  "line_bets": [1, 2, 5],
+  "default_line_bet": 1,
+  "rng": "system",
+  "autoplay": false,
+  "turbo": false,
+  "min_round_ms": 2500
+}

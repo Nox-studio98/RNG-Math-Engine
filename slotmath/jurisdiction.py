@@ -19,8 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .config import GameConfig
-from .gamemath import GameMath
+from .games import AnyGame, compute_math, load_game
 
 ROOT = Path(__file__).resolve().parent.parent
 JURISDICTION_DIR = ROOT / "jurisdictions"
@@ -109,10 +108,11 @@ class Product:
     min_round_ms: int = 0
     max_autoplay_rounds: int | None = None
     frontend_path: Path | None = None      # custom frontend build (None = built-in UI)
-    game: GameConfig = field(init=False)
+    provider: str = "own_rgs"              # publisher / RGS profile (providers/*.json)
+    game: AnyGame = field(init=False)
 
     def __post_init__(self) -> None:
-        self.game = GameConfig.load(self.game_path)
+        self.game = load_game(self.game_path)
 
     @classmethod
     def load(cls, path: str | Path) -> "Product":
@@ -133,6 +133,7 @@ class Product:
             min_round_ms=int(d.get("min_round_ms") or 0),
             max_autoplay_rounds=d.get("max_autoplay_rounds"),
             frontend_path=(path.parent / d["frontend"]).resolve() if d.get("frontend") else None,
+            provider=d.get("provider", "own_rgs"),
         )
 
     # ---- effective runtime settings: the stricter of product and jurisdiction
@@ -163,19 +164,23 @@ class Finding:
     detail: str
 
 
-def check_compliance(product: Product, gm: GameMath | None = None) -> list[Finding]:
+def check_compliance(product: Product, gm=None) -> list[Finding]:
     j, cfg = product.jurisdiction, product.game
-    gm = gm or GameMath.compute(cfg)
+    gm = gm or compute_math(cfg)
     out: list[Finding] = []
 
     def add(rule: str, ok: bool, detail: str, warn: bool = False) -> None:
         out.append(Finding(rule, "PASS" if ok else ("WARN" if warn else "FAIL"), detail))
 
     rtp = gm.rtp_paid
+    simulated = hasattr(gm, "half_width")
+    how = f" (simulated, 99% CI ±{gm.half_width():.4%}, {gm.rounds:,} rounds)" if simulated else ""
     if j.min_rtp is not None:
-        add("min RTP", rtp >= j.min_rtp, f"RTP {rtp:.4%} vs minimum {j.min_rtp:.2%}")
+        add("min RTP", rtp >= j.min_rtp, f"RTP {rtp:.4%}{how} vs minimum {j.min_rtp:.2%}")
+        if simulated and rtp >= j.min_rtp and gm.ci()[0] < j.min_rtp:
+            out.append(Finding("min RTP margin", "WARN", "lower CI bound is below the minimum: run more rounds"))
     else:
-        add("min RTP", True, f"RTP {rtp:.4%}; no minimum in profile")
+        add("min RTP", True, f"RTP {rtp:.4%}{how}; no minimum in profile")
 
     if j.max_win_x is not None:
         ok = cfg.max_win_x is not None and cfg.max_win_x <= j.max_win_x
@@ -208,6 +213,16 @@ def check_compliance(product: Product, gm: GameMath | None = None) -> list[Findi
     add("profile verified", j.verified, "profile values must be confirmed with regulator / lab" if not j.verified else "verified", warn=True)
     for wmsg in cfg.warnings():
         out.append(Finding("game design", "WARN", wmsg))
+    from .providers import check_provider, load_provider
+
+    prov = load_provider(product.provider)
+    for f in check_provider(cfg, prov, product):
+        if f.rule == "mechanics":
+            continue
+        out.append(Finding(f"{prov.code}: {f.rule}", f.status, f.detail))
+    if prov.model == "precomputed":
+        out.append(Finding(f"{prov.code}: delivery", "WARN",
+                           "precomputed provider: ship with `slotmath stake-export`; this server only emulates it locally"))
     return out
 
 

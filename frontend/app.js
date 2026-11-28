@@ -29,6 +29,8 @@ const SYMBOLS = {
   L1: { label: "A", c: "#39406b" },
   L2: { label: "K", c: "#353b62" },
   L3: { label: "Q", c: "#31375a" },
+  L4: { label: "J", c: "#2d3352" },
+  M: { label: "×", c: "radial-gradient(circle at 35% 30%,#fff4b0,#f5a623 55%,#b86b00)", fg: "#3a2400" },
 };
 function symInfo(code) {
   if (SYMBOLS[code]) return SYMBOLS[code];
@@ -184,6 +186,11 @@ function buildReels(window) {
   const g = st.game;
   const reels = $("#reels");
   reels.innerHTML = "";
+  // fit any board (5x3 .. 8x8+) into the viewport
+  const cell = Math.max(30, Math.min(92,
+    Math.floor((Math.min(globalThis.innerWidth, 980) - 48) / g.reels),   // (the parameter shadows `window`)
+    Math.floor((globalThis.innerHeight * 0.58) / g.rows)));
+  reels.style.setProperty("--cell", `${cell}px`);
   reels.style.gridTemplateColumns = `repeat(${g.reels}, var(--cell))`;
   reels.style.setProperty("--rows", g.rows);
   for (let i = 0; i < g.reels; i++) {
@@ -204,7 +211,7 @@ function sizeOverlay() {
 window.addEventListener("resize", sizeOverlay);
 
 function lineBet() { return st.settings.line_bets[st.betIdx]; }
-function totalBet() { return lineBet() * st.game.paylines.length; }
+function totalBet() { return lineBet() * st.game.bet_multiplier; }
 
 function updateMeters(balance, win) {
   if (balance != null) { st.session.balance = balance; $("#balance").textContent = money(balance); }
@@ -328,8 +335,7 @@ async function present(round, startedAt) {
   const ldwBlocked = s.no_ldw_celebration && round.win <= round.total_bet;
   clearHits();
   $("#fs-bar").classList.add("hidden");
-  await animateTo(round.base.window, spinMs);
-  showWins(round.base, !ldwBlocked && round.free_spins.length === 0);
+  await playSpin(round.base, spinMs, turbo, !ldwBlocked && round.free_spins.length === 0, 0);
   updateMeters(null, round.base.win);
 
   if (round.free_spins.length) {
@@ -342,8 +348,7 @@ async function present(round, startedAt) {
       $("#fs-bar").textContent = `Free spin ${k + 1} / ${total} · x${round.multiplier} · Thắng: ${money(acc)}`;
       $("#fs-bar").classList.remove("hidden");
       clearHits();
-      await animateTo(f.window, turbo ? 450 : 1000);
-      showWins(f, false);
+      await playSpin(f, turbo ? 450 : 1000, turbo, false, acc);
       acc += f.win;
       total += f.awarded;
       updateMeters(null, Math.min(acc, round.win));
@@ -364,6 +369,82 @@ async function present(round, startedAt) {
   }
   const remaining = s.min_round_ms - (performance.now() - startedAt);
   if (remaining > 0) await sleep(remaining);
+}
+
+// ---------------------------------------------------------------- grid / cascade presentation
+function labelMults(mults) {
+  for (const [r, c, v] of mults || []) {
+    const cell = cellAt(r, c);
+    if (cell) cell.querySelector(".sym").textContent = `×${v}`;
+  }
+}
+
+function setBoard(window, mults, dropRows) {
+  // rebuild every column at once; new cells drop in from above
+  const g = st.game;
+  for (let i = 0; i < g.reels; i++) {
+    const strip = el("div", { class: "strip" });
+    for (let r = 0; r < g.rows; r++) {
+      const n = symNode(window[r][i]);
+      if (dropRows && dropRows[i] > r) n.classList.add("drop");
+      strip.append(n);
+    }
+    document.querySelector(`.reel[data-reel='${i}'] .strip`).replaceWith(strip);
+  }
+  labelMults(mults);
+}
+
+function showGridStep(step, acc) {
+  const svg = $("#lines-overlay");
+  svg.innerHTML = "";
+  const hits = new Set(step.wins.flatMap((w) => w.positions.map(([r, c]) => `${r},${c}`)));
+  const g = st.game;
+  for (let r = 0; r < g.rows; r++) for (let c = 0; c < g.reels; c++) {
+    cellAt(r, c).classList.add(hits.has(`${r},${c}`) ? "hit" : "dim");
+  }
+  const unit = { cluster: "cụm", anywhere: "×", ways: "reel", lines: "liên tiếp" }[g.pay_type] || "";
+  const parts = step.wins.map((w) => `${w.size} ${unit} ${symInfo(w.symbol).label}${w.ways > 1 ? ` (${w.ways} ways)` : ""} = ${money(w.win)}`);
+  $("#win-info").textContent = (step.multiplier > 1 ? `Cascade ×${step.multiplier}: ` : "") + parts.join(" · ");
+  updateMeters(null, acc);
+}
+
+async function playSpin(spin, spinMs, turbo, celebrate, before) {
+  await animateTo(spin.window, spinMs);
+  if (!spin.steps) {                      // classic line game
+    showWins(spin, celebrate);
+    return;
+  }
+  labelMults(spin.initial_mults);
+  let acc = before;
+  for (let k = 0; k < spin.steps.length; k++) {
+    const st_ = spin.steps[k];
+    clearHits();
+    showGridStep(st_, (acc += st_.win));
+    await sleep(turbo ? 350 : 800);
+    if (!st.game.cascade) break;
+    // pop the winning cells, then let the board fall
+    document.querySelectorAll(".cell.hit").forEach((c) => c.classList.add("pop"));
+    await sleep(turbo ? 120 : 250);
+    const next = k + 1 < spin.steps.length ? spin.steps[k + 1] : null;
+    const removed = Array(st.game.reels).fill(0);
+    const cells = new Set(st_.wins.flatMap((w) => w.positions.map(([r, c]) => `${r},${c}`)));
+    for (const key of cells) removed[Number(key.split(",")[1])] += 1;
+    clearHits();
+    setBoard(next ? next.grid : spin.final, next ? next.mults : spin.final_mults, removed);
+    await sleep(turbo ? 180 : 330);
+  }
+  if (spin.symbol_multiplier > 1) {
+    banner(`Multiplier ×${spin.symbol_multiplier}: ${money(spin.cascade_win)} → ${money(spin.win - spin.scatter.win)}`);
+    await sleep(turbo ? 500 : 1200);
+  }
+  if (spin.scatter.count) {
+    for (const [r, c] of spin.scatter.positions) cellAt(r, c).classList.add("hit");
+  }
+  if (celebrate && spin.win > 0) {
+    const pop = $("#win-pop");
+    pop.textContent = money(spin.win);
+    pop.classList.remove("hidden");
+  }
 }
 
 // ---------------------------------------------------------------- spin flow
@@ -476,15 +557,49 @@ function miniWindow(window, hitsList = []) {
   return g;
 }
 
+function gridPaytable() {
+  const g = st.game;
+  const coin = lineBet();
+  const tiers = [...new Set(Object.values(g.paytable).flatMap((p) => Object.keys(p).map(Number)))].sort((a, b) => a - b);
+  const unit = { cluster: "cụm ≥", anywhere: "số lượng ≥", ways: "reel", lines: "liên tiếp" }[g.pay_type];
+  const rows = Object.entries(g.paytable).map(([sym, p]) =>
+    el("tr", {}, el("td", {}, miniWindow([[sym]])), ...tiers.map((k) => el("td", {}, p[k] ? money(p[k] * coin) : "—"))));
+  const mech = {
+    cluster: `Cụm từ ${g.min_size} symbol giống nhau nối ${g.adjacency === 8 ? "ngang, dọc hoặc chéo" : "ngang hoặc dọc (không tính chéo)"}.`,
+    anywhere: `Từ ${g.min_size} symbol giống nhau ở bất kỳ đâu trên bàn.`,
+    ways: "Các reel liền nhau từ trái sang, mọi hàng; nhân số ways.",
+    lines: `${g.paylines.length} line, trái sang phải.`,
+  }[g.pay_type];
+  const parts = [
+    el("h2", {}, `Bảng thưởng — ${g.cols}×${g.rows}`),
+    el("p", {}, mech),
+    el("p", { class: "muted" }, `Theo tổng cược ${money(totalBet())}.`),
+    el("table", {}, el("tr", {}, el("th", {}, "Symbol"), ...tiers.map((k) => el("th", {}, `${unit} ${k}`))), ...rows),
+  ];
+  if (g.cascade) parts.push(el("p", {}, `Cascade: symbol thắng biến mất, symbol mới rơi xuống và tính tiếp. Hệ số theo bước: ${g.cascade_multipliers.map((m) => "×" + m).join(" → ")}.`));
+  if (g.wild) parts.push(el("p", {}, `${symInfo(g.wild).label} là wild, tham gia mọi cụm.`));
+  if (g.multiplier_symbol) parts.push(el("p", {}, `${symInfo(g.multiplier_symbol.symbol).label} mang hệ số (${g.multiplier_symbol.values.map((v) => "×" + v).join(", ")}); cuối spin, nếu có thắng, các hệ số được ${g.multiplier_symbol.combine === "add" ? "cộng lại" : "nhân với nhau"} rồi nhân vào tiền thắng cascade.`));
+  if (g.scatter) parts.push(el("p", {}, `${symInfo(g.scatter).label} scatter đếm trên bàn cuối: ${Object.entries(g.scatter_pays).map(([k, v]) => `${k}+ = ${money(v * coin)}`).join(", ")}.`));
+  if (g.free_spins) parts.push(el("p", {}, `Free spins: ${Object.entries(g.free_spins.awards).map(([k, v]) => `${k} scatter → ${v} lượt`).join(", ")}${g.free_spins.persistent_multiplier ? "; hệ số cascade giữ nguyên giữa các lượt free spin" : ""}.`));
+  if (g.max_win_x) parts.push(el("p", {}, `Thắng tối đa ${g.max_win_x.toLocaleString()}× tổng cược mỗi ván.`));
+  if (st.settings.display_rtp) parts.push(el("p", {}, g.rtp_simulated
+    ? `RTP: ${(g.rtp * 100).toFixed(2)}% (mô phỏng, khoảng tin cậy 99% ${(g.rtp_ci[0] * 100).toFixed(2)}–${(g.rtp_ci[1] * 100).toFixed(2)}%).`
+    : `RTP lý thuyết: ${(g.rtp * 100).toFixed(2)}%.`));
+  return el("div", {}, ...parts);
+}
+
 function paytablePanel() {
   const g = st.game;
+  if (g.kind === "grid") return gridPaytable();
   const lb = lineBet();
   const counts = Array.from({ length: g.reels }, (_, k) => k + 1).filter((k) => Object.values(g.paytable).some((p) => p[k]));
   const rows = Object.entries(g.paytable).map(([sym, pays]) =>
     el("tr", {}, el("td", {}, miniWindow([[sym]])), ...counts.map((k) => el("td", {}, pays[k] ? money(pays[k] * lb) : "—"))));
   const parts = [
     el("h2", {}, "Bảng thưởng"),
-    el("p", { class: "muted" }, `Giá trị theo cược hiện tại (${money(lb)}/line, ${g.paylines.length} line, tổng ${money(totalBet())}).`),
+    el("p", { class: "muted" }, g.kind === "grid"
+      ? `Giá trị theo cược hiện tại (tổng ${money(totalBet())}).`
+      : `Giá trị theo cược hiện tại (${money(lb)}/line, ${g.paylines.length} line, tổng ${money(totalBet())}).`),
     el("table", {}, el("tr", {}, el("th", {}, "Symbol"), ...counts.map((k) => el("th", {}, `${k} liên tiếp`))), ...rows),
   ];
   if (g.wild) parts.push(el("p", {}, `${symInfo(g.wild).label} là wild, thay cho mọi symbol trừ ${symInfo(g.scatter).label}.`));
@@ -591,7 +706,7 @@ function rulesPanel() {
       el("tr", {}, el("th", {}, "Thời gian tối thiểu/vòng"), el("td", {}, s.min_round_ms ? `${s.min_round_ms} ms` : "không")),
       el("tr", {}, el("th", {}, "Tự quay"), el("td", {}, s.autoplay ? `cho phép (tối đa ${s.max_autoplay_rounds || "∞"})` : "không cho phép")),
       el("tr", {}, el("th", {}, "Turbo"), el("td", {}, s.turbo ? "cho phép" : "không cho phép")),
-      el("tr", {}, el("th", {}, "Mức cược cho bạn"), el("td", {}, s.line_bets.map((b) => money(b * g.paylines.length)).join(", ") || "—")),
+      el("tr", {}, el("th", {}, "Mức cược cho bạn"), el("td", {}, s.line_bets.map((b) => money(b * g.bet_multiplier)).join(", ") || "—")),
       el("tr", {}, el("th", {}, "Thắng tối đa"), el("td", {}, g.max_win_x ? `${g.max_win_x}× tổng cược` : "không giới hạn")),
       el("tr", {}, el("th", {}, "RTP"), el("td", {}, `${(g.rtp * 100).toFixed(4)}%`)),
       el("tr", {}, el("th", {}, "Game fingerprint"), el("td", { class: "mono" }, g.fingerprint))));

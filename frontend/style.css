@@ -98,6 +98,11 @@ input {
 .cell.sym-W .sym { font-size: .48em; letter-spacing: .04em; }
 .cell.hit .sym { outline: 3px solid var(--accent); box-shadow: 0 0 18px var(--accent); animation: pulse .7s ease-in-out infinite alternate; }
 .cell.dim .sym { opacity: .35; }
+.cell.pop .sym { animation: popout .25s ease-in forwards; }
+@keyframes popout { to { transform: scale(1.35); opacity: 0; } }
+.cell.drop .sym { animation: dropin .32s cubic-bezier(.3,.8,.4,1.2); }
+@keyframes dropin { from { transform: translateY(calc(var(--cell) * -1.2)); opacity: .2; } to { transform: none; opacity: 1; } }
+.cell.sym-M .sym { font-size: .5em; border-radius: 50%; }
 @keyframes pulse { from { transform: scale(1); } to { transform: scale(1.06); } }
 .lines-overlay { position: absolute; inset: 0; pointer-events: none; }
 .lines-overlay polyline { fill: none; stroke: var(--accent); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }

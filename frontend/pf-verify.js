@@ -44,6 +44,23 @@ const PF = (() => {
     }
     const rng = await stream(revealed.server_seed, revealed.client_seed, round.nonce);
     const spins = [round.base, ...round.free_spins];
+    if (round.kind === "grid") {
+      // grid games: every RNG draw (stops, weighted symbols, multiplier values) is recorded with its range
+      for (let k = 0; k < spins.length; k++) {
+        const s = spins[k];
+        for (let i = 0; i < s.draws.length; i++) {
+          const x = await rng.randbelow(s.ranges[i]);
+          if (x !== s.draws[i]) { problems.push(`spin ${k}: draw ${i} is ${s.draws[i]}, RNG gives ${x}`); break; }
+        }
+        if (game.fill === "reels") {
+          const strips = k > 0 && game.free_strips ? game.free_strips : game.strips;
+          for (let c = 0; c < game.cols; c++) for (let r = 0; r < game.rows; r++) {
+            if (s.window[r][c] !== strips[c][(s.stops[c] + r) % strips[c].length]) problems.push(`spin ${k}: board mismatch at row ${r}, col ${c + 1}`);
+          }
+        }
+      }
+      return { ok: problems.length === 0, problems };
+    }
     for (let k = 0; k < spins.length; k++) {
       const stops = [];
       const lengths = (k > 0 && game.free_strips ? game.free_strips : game.strips).map((x) => x.length);

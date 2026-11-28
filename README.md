@@ -28,6 +28,40 @@ ISO/IEC 17025 accredited test lab (eCOGRA, GLI, iTech Labs, Gaming Associates).
 pip install -e ".[test]"
 ```
 
+## Big boards (7x7, 8x8 …) and mechanics
+
+A grid engine for any board size: **cluster pays, pay anywhere, ways, lines**,
+with **cascade/tumble**, a cascade multiplier ladder (persistent through the
+bonus), **multiplier symbols**, scatter, free spins (retrigger capped), and a win
+cap.
+- Math is **exact** when the board is enumerable. Otherwise it is **Monte Carlo**
+  in parallel, with a 99% confidence interval.
+- Demos: `games/cluster_7x7.json` (weighted fill + multipliers),
+  `games/cluster_8x8.json` (reel strips + persistent multiplier).
+- Mechanic coverage against the 81-entry catalogue:
+  [`docs/MECHANICS.md`](docs/MECHANICS.md).
+
+```bash
+python -m slotmath analyze games/cluster_7x7.json --rounds 1000000 --out docs/PAR_cluster_7x7.md
+```
+
+## Choosing a provider: Stake Engine or another publisher
+
+`providers/`: `stake_engine` (precomputed books), `own_rgs`, `aggregator`
+(live RNG). Each product declares a `"provider"`, and the compliance check adds
+that provider's rules. For Stake you can export books + LUT + index, validate them
+against the approval requirements, and run a local Stake RGS emulator to test your
+frontend. Details: [`docs/PROVIDERS.md`](docs/PROVIDERS.md).
+
+```bash
+python -m slotmath stake-export games/cluster_7x7.json out/stake --mode base --mode bonus:buy,cost=auto \
+  --boost games/cluster_7x7_boost.json --target-rtp 0.96
+```
+
+```bash
+python -m slotmath stake-rgs out/stake --frontend path/to/stake-frontend-build
+```
+
 ## Import your own game (frontend + math) and run it locally
 
 ```bash
@@ -149,10 +183,16 @@ slotmath/
   jurisdiction.py  jurisdiction profiles, products, compliance check
   gameserver/   store (SQLite), wallet, service (round lifecycle, recovery), api (HTTP)
   package.py    import game packages (math JSON/CSV/Excel + frontend), zip safety
+  grid.py       grid engine: cluster/anywhere/ways/lines, cascade, multiplier symbols
+  gridmath.py   exact enumeration or parallel Monte Carlo for grid games
+  providers.py  provider profiles + mechanic detection/gating
+  stake.py      Stake Engine export (books, LUT, index), importance sampling, validation
+  stake_rgs.py  local Stake RGS emulator
 frontend/       built-in UI + sdk.js (SDK for custom frontends) + pf-verify.js
 examples/       lucky_fruits: example package (math in CSV, its own frontend on the SDK)
 jurisdictions/  market profiles (JSON)
-products/       game × jurisdiction (JSON)
+products/       game × jurisdiction × provider (JSON)
+providers/      provider profiles (stake_engine, own_rgs, aggregator)
 docs/
   RNG_DESIGN.md       RNG design: seeding, reseeding, period, prediction resistance
   OUTCOME_MAPPING.md  scaling spec, mapping from RNG value to stop to prize
@@ -160,6 +200,8 @@ docs/
   PAR_classic_5x3.md  PAR sheet of the demo game
   PLATFORM.md         jurisdiction, wallet, recovery, frontend, API
   IMPORT.md           importing a package, CSV/Excel math formats, JS SDK
+  PROVIDERS.md        choosing a provider, the Stake Engine flow, event payloads
+  MECHANICS.md        the 81 mechanics: what's done, what isn't
 ```
 
 ## Before submitting to the lab

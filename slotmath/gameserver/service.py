@@ -30,7 +30,7 @@ from ..audit import AuditLog
 from ..config import GameConfig
 from ..engine import RoundOutcome, play_round
 from ..evaluator import SpinOutcome
-from ..gamemath import GameMath
+from ..games import compute_math, is_grid
 from ..jurisdiction import Product, check_compliance, compliance_ok
 from ..rng import HmacStream, SystemRNG, commitment
 from .store import Store
@@ -86,7 +86,46 @@ def _spin_view(cfg: GameConfig, s: SpinOutcome, money_per_credit: int) -> dict[s
     }
 
 
+def _grid_spin_view(cfg, s, money_per_credit: int) -> dict[str, Any]:
+    steps = []
+    for st in s.steps:
+        steps.append({
+            "grid": [list(r) for r in st.grid],
+            "mults": [list(x) for x in st.mults],
+            "multiplier": st.multiplier,
+            "win": st.credits * money_per_credit,
+            "wins": [{"symbol": w.symbol, "size": w.size, "ways": w.ways, "positions": [list(p) for p in w.positions],
+                      "win": w.base_credits * st.multiplier * money_per_credit} for w in st.wins],
+        })
+    sc_pos = [[r, c] for r, row in enumerate(s.final) for c, sym in enumerate(row) if sym == cfg.scatter]
+    return {
+        "stops": list(s.stops), "draws": list(s.draws), "ranges": list(s.ranges),
+        "window": [list(r) for r in s.initial],
+        "final": [list(r) for r in s.final],
+        "initial_mults": [list(x) for x in s.initial_mults],
+        "final_mults": [list(x) for x in s.mult_cells],
+        "symbol_multiplier": s.symbol_multiplier,
+        "cascade_win": s.cascade_credits * money_per_credit,
+        "steps": steps,
+        "line_wins": [],
+        "scatter": {"count": s.scatter_count, "win": s.scatter_credits * money_per_credit, "positions": sc_pos},
+        "win": s.total_credits * money_per_credit,
+    }
+
+
 def round_view(cfg: GameConfig, o: RoundOutcome, line_bet: int) -> dict[str, Any]:
+    if is_grid(cfg):
+        fs = cfg.free_spins
+        free_cfg = cfg.free_game() if fs else cfg
+        free = []
+        for s in o.free_spins:
+            v = _grid_spin_view(free_cfg, s, line_bet * o.multiplier)
+            v["awarded"] = fs.award(s.scatter_count) if fs and fs.retrigger else 0
+            free.append(v)
+        base = _grid_spin_view(cfg, o.base, line_bet)
+        base["awarded"] = fs.award(o.base.scatter_count) if fs else 0
+        return {"kind": "grid", "base": base, "free_spins": free, "multiplier": o.multiplier,
+                "win": o.total_credits * line_bet, "max_win_reached": o.max_win_reached}
     fs = cfg.free_spins
     free_cfg = cfg.free_game() if fs else cfg
     free = []
@@ -112,6 +151,10 @@ class _Loaded:
 
 
 class GameService:
+    # Grid games without a cached simulation get a quick estimate at start-up.
+    # Run `slotmath analyze <game> --rounds N` beforehand for a proper figure.
+    SIM_ROUNDS_IF_NO_CACHE = 200_000
+
     def __init__(
         self,
         products: list[Product],
@@ -128,7 +171,7 @@ class GameService:
         math_cache: dict[str, GameMath] = {}
         for p in products:
             fp = p.game.fingerprint()
-            gm = math_cache.get(fp) or GameMath.compute(p.game)
+            gm = math_cache.get(fp) or compute_math(p.game, rounds=self.SIM_ROUNDS_IF_NO_CACHE)
             math_cache[fp] = gm
             findings = check_compliance(p, gm)
             if enforce_compliance and not compliance_ok(findings):
@@ -160,6 +203,7 @@ class GameService:
             {"id": pid, "game": l.product.game.name, "jurisdiction": l.product.jurisdiction.code,
              "jurisdiction_name": l.product.jurisdiction.name, "currency": l.product.currency,
              "rng": l.product.rng,
+             "provider": l.product.provider,
              "frontend": "custom" if l.product.frontend_path else "builtin",
              "play_url": f"/play/{pid}/"}
             for pid, l in self.products.items()
@@ -233,7 +277,12 @@ class GameService:
         lp = self._product(pid)
         cfg, gm = lp.product.game, lp.math
         fs = cfg.free_spins
+        if is_grid(cfg):
+            return self._grid_info(cfg, gm)
         return {
+            "kind": "lines",
+            "bet_multiplier": cfg.n_lines,
+            "rtp_simulated": False,
             "name": cfg.name,
             "fingerprint": cfg.fingerprint(),
             "reels": cfg.n_reels,
@@ -252,6 +301,62 @@ class GameService:
             },
             "max_win_x": cfg.max_win_x,
             "rtp": round(gm.rtp_paid, 6),
+            "hit_frequency": round(float(gm.hit_frequency), 6),
+        }
+
+    @staticmethod
+    def _grid_info(cfg, gm) -> dict[str, Any]:
+        fs = cfg.free_spins
+
+        def strips(fill):
+            if fill.kind == "reels":
+                return [list(r) for r in fill.reels]
+            # weights fill: a representative strip per column, only used to animate the spin
+            out = []
+            for col in fill.weights:
+                total = sum(w for _, w in col)
+                strip = [s for s, w in col for _ in range(max(1, round(30 * w / total))) if w > 0]
+                out.append(strip)
+            return out
+
+        simulated = hasattr(gm, "half_width")
+        return {
+            "kind": "grid",
+            "name": cfg.name,
+            "fingerprint": cfg.fingerprint(),
+            "reels": cfg.cols,
+            "cols": cfg.cols,
+            "rows": cfg.rows,
+            "bet_multiplier": cfg.bet_credits,
+            "pay_type": cfg.pay_type,
+            "min_size": cfg.min_size,
+            "adjacency": cfg.adjacency,
+            "fill": cfg.fill.kind,
+            "strips": strips(cfg.fill),
+            "free_strips": strips(cfg.free_fill) if cfg.free_fill else None,
+            "reel_lengths": [len(r) for r in cfg.fill.reels] if cfg.fill.kind == "reels" else None,
+            "weights": [dict(c) for c in cfg.fill.weights] if cfg.fill.kind == "weights" else None,
+            "free_weights": [dict(c) for c in cfg.free_fill.weights] if cfg.free_fill and cfg.free_fill.kind == "weights" else None,
+            "paylines": [list(l) for l in cfg.paylines],
+            "paytable": {s: {str(k): v for k, v in p.items()} for s, p in cfg.paytable.items()},
+            "wild": cfg.wild,
+            "scatter": cfg.scatter,
+            "scatter_pays": {str(k): v for k, v in cfg.scatter_pays.items()},
+            "cascade": cfg.cascade,
+            "cascade_multipliers": list(cfg.cascade_multipliers),
+            "free_spins": None if fs is None else {
+                "awards": {str(k): v for k, v in fs.awards.items()},
+                "multiplier": fs.multiplier, "retrigger": fs.retrigger,
+                "cascade_multipliers": list(cfg.free_cascade_multipliers or cfg.cascade_multipliers),
+                "persistent_multiplier": cfg.persistent_multiplier,
+            },
+            "max_win_x": cfg.max_win_x,
+            "multiplier_symbol": None if not cfg.mult_symbol else {
+                "symbol": cfg.mult_symbol, "combine": cfg.mult_combine,
+                "values": [v for v, _ in cfg.mult_values]},
+            "rtp": round(gm.rtp_paid, 6),
+            "rtp_simulated": simulated,
+            "rtp_ci": [round(x, 6) for x in gm.ci()] if simulated else None,
             "hit_frequency": round(float(gm.hit_frequency), 6),
         }
 

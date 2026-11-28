@@ -221,6 +221,15 @@ def load_math(path: str | Path, name: str | None = None) -> GameConfig:
             data = math_from_csv_dir(p)
     elif p.suffix.lower() == ".json":
         data = json.loads(p.read_text(encoding="utf-8"))
+        if data.get("type") == "grid":
+            from .grid import GridConfig
+
+            if name:
+                data["name"] = name
+            try:
+                return GridConfig.from_dict(data)  # type: ignore[return-value]
+            except ConfigError as exc:
+                raise PackageError(str(exc)) from exc
     elif p.suffix.lower() in (".xlsx", ".xlsm"):
         data = math_from_xlsx(p)
     else:
@@ -314,9 +323,9 @@ def _inside(base: Path, rel: str) -> Path:
 
 def import_package(src: str | Path, root: str | Path, progress=None) -> ImportReport:
     """Validate and install a package under ``root`` (games/, packages/, products/, docs/)."""
-    from .gamemath import GameMath
+    from .games import compute_math, is_grid
     from .jurisdiction import Product, check_compliance, load_jurisdiction
-    from .par import dump_config, par_sheet
+    from .par import dump_config, grid_par_sheet, par_sheet
 
     src, root = Path(src), Path(root)
     with tempfile.TemporaryDirectory() as tmp:
@@ -336,9 +345,11 @@ def import_package(src: str | Path, root: str | Path, progress=None) -> ImportRe
         for sub in ("games", "products", "docs", "packages"):
             (root / sub).mkdir(parents=True, exist_ok=True)
 
-        gm = GameMath.compute(cfg, progress=progress)
+        gm = compute_math(cfg, rounds=int(man.get("sim_rounds", 1_000_000)), progress=progress)
         expected = man.get("expected_rtp")
         tol = float(man.get("rtp_tolerance", 0.0001))
+        if hasattr(gm, "half_width"):  # simulated: the claim must sit inside the statistical uncertainty
+            tol = max(tol, gm.half_width())
         report = ImportReport(gid, root / "games" / f"{gid}.json", root / "docs" / f"PAR_{gid}.md", None,
                               gm.rtp_paid, float(expected) if expected is not None else None)
         if expected is not None:
@@ -349,7 +360,7 @@ def import_package(src: str | Path, root: str | Path, progress=None) -> ImportRe
                     f"{gm.rtp_paid:.6%} (tolerance {tol:.4%}). Fix the math file or the stated RTP.")
 
         report.game_path.write_text(dump_config(cfg) + "\n", encoding="utf-8")
-        report.par_path.write_text(par_sheet(cfg, gm), encoding="utf-8")
+        report.par_path.write_text(grid_par_sheet(cfg, gm) if is_grid(cfg) else par_sheet(cfg, gm), encoding="utf-8")
 
         fe_rel = None
         if man.get("frontend"):
@@ -379,6 +390,7 @@ def import_package(src: str | Path, root: str | Path, progress=None) -> ImportRe
                 "autoplay": bool(spec.get("autoplay", j.autoplay)) and j.autoplay,
                 "turbo": bool(spec.get("turbo", j.turbo)) and j.turbo,
                 "min_round_ms": max(int(spec.get("min_round_ms", 0)), j.min_round_ms or 0),
+                "provider": spec.get("provider", man.get("provider", "own_rgs")),
             }
             if spec.get("max_autoplay_rounds"):
                 prod["max_autoplay_rounds"] = int(spec["max_autoplay_rounds"])

@@ -11,7 +11,8 @@ requires-python = ">=3.10"
 dependencies = ["numpy>=1.24"]
 
 [project.optional-dependencies]
-test = ["pytest>=7", "openpyxl>=3.1"]
+test = ["pytest>=7", "openpyxl>=3.1", "zstandard>=0.22"]
+stake = ["zstandard>=0.22"]
 excel = ["openpyxl>=3.1"]
 
 [project.scripts]
@@ -23,3 +24,4 @@ packages = ["slotmath", "slotmath.gameserver"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = [".", "tests"]
+filterwarnings = ["ignore:This process .* is multi-threaded:DeprecationWarning"]

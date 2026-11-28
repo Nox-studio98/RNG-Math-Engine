@@ -1,0 +1,23 @@
+{
+  "code": "stake_engine",
+  "name": "Stake Engine (Stake.com / Stake.us)",
+  "model": "precomputed",
+  "stateless": true,
+  "forbidden_features": ["jackpot", "gamble", "continuation", "early_cashout", "state_across_paid_spins"],
+  "trademark_terms": ["megaways", "xways"],
+  "require_wincap": true,
+  "require_bounded_retrigger": true,
+  "rtp_min": 0.90,
+  "rtp_max": 0.98,
+  "mode_rtp_spread": 0.005,
+  "max_win_min_probability": 5e-8,
+  "sims_min": 100000,
+  "sims_max": 1000000,
+  "hit_rate_max_one_in": 20,
+  "payout_scale": 100,
+  "money_scale": 1000000,
+  "bet_levels_example": {"USD": {"min": 0.10, "max": 1000, "default": 1}},
+  "docs": "https://stakeengine.github.io/docs/",
+  "notes": "Rounds are pre-computed books + lookup table; the RGS picks a book by weight. Values summarised from the Stake Engine docs (Nov 2026): re-check the live approval checklist before submitting.",
+  "verified": false
+}

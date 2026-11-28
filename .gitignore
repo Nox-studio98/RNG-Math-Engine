@@ -11,3 +11,5 @@ slotmath.db*
 slotmath-local.db*
 audit-local.jsonl
 packages/
+out/
+.rgs_cache/

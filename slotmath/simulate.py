@@ -52,7 +52,10 @@ class SimulationResult:
 
     def stop_uniformity(self, cfg: GameConfig) -> list[TestResult]:
         out = []
-        for i, (c, n) in enumerate(zip(self.stop_counts, cfg.reel_lengths)):
+        if not any(self.stop_counts):  # weighted-fill grids draw symbols, not stops
+            return out
+        lengths = cfg.reel_lengths if hasattr(cfg, "reel_lengths") else [len(r) for r in cfg.fill.reels]
+        for i, (c, n) in enumerate(zip(self.stop_counts, lengths)):
             out.append(chi_square_counts(c, n, f"reel {i + 1} stop uniformity"))
         return out
 

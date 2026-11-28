@@ -61,7 +61,7 @@ const SlotMath = (() => {
 
     // ------------------------------------------------------------ helpers
     get lineBets() { return this.settings.line_bets; }
-    totalBet(lineBet) { return lineBet * this.game.paylines.length; }
+    totalBet(lineBet) { return lineBet * this.game.bet_multiplier; }
     formatMoney(minor) {
       try {
         return new Intl.NumberFormat(undefined, { style: "currency", currency: this.currency }).format(minor / 100);

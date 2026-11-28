@@ -1,0 +1,14 @@
+{
+  "code": "aggregator",
+  "name": "Third-party aggregator / operator RGS (live RNG, seamless wallet)",
+  "model": "live",
+  "stateless": false,
+  "forbidden_features": [],
+  "trademark_terms": ["megaways"],
+  "require_wincap": true,
+  "require_bounded_retrigger": true,
+  "rtp_min": null,
+  "rtp_max": null,
+  "notes": "Integrate through the Wallet interface (slotmath/gameserver/wallet.py). Most labs and aggregators expect a stated max win and bounded features. Confirm the aggregator's own API and certification list.",
+  "verified": false
+}

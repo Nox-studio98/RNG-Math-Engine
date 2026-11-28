@@ -25,6 +25,7 @@ class RoundOutcome:
     multiplier: int
     capped: bool = False                 # safety stop on free-spin count (should never happen)
     cap_credits: int | None = None       # max win cap in credits, if the game has one
+    log_lr: float = 0.0                  # importance sampling: log P_real(round) / P_sampled(round)
 
     @property
     def base_credits(self) -> int:
@@ -51,6 +52,10 @@ class RoundOutcome:
 
 
 def play_round(cfg: GameConfig, rng: RNG, free_cfg: GameConfig | None = None) -> RoundOutcome:
+    if getattr(cfg, "kind", "lines") == "grid":  # cluster / anywhere / ways / lines on a grid, with cascades
+        from .grid import play_grid_round
+
+        return play_grid_round(cfg, rng, free_cfg)  # type: ignore[arg-type]
     cap = cfg.cap_credits
     base = evaluate_spin(cfg, draw_stops(rng, cfg.reel_lengths))
     fs = cfg.free_spins

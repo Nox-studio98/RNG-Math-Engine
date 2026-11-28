@@ -1,0 +1,14 @@
+{
+  "id": "cluster_7x7_mga",
+  "game": "../games/cluster_7x7.json",
+  "jurisdiction": "MGA",
+  "provider": "own_rgs",
+  "currency": "EUR",
+  "line_bets": [1, 2, 5, 10, 20],
+  "default_line_bet": 1,
+  "rng": "provably_fair",
+  "autoplay": true,
+  "turbo": true,
+  "max_autoplay_rounds": 100,
+  "min_round_ms": 1000
+}

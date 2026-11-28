@@ -1,0 +1,14 @@
+{
+  "code": "own_rgs",
+  "name": "Own RGS (this server: live RNG, wallet, recovery)",
+  "model": "live",
+  "stateless": false,
+  "forbidden_features": [],
+  "trademark_terms": ["megaways"],
+  "require_wincap": false,
+  "require_bounded_retrigger": false,
+  "rtp_min": null,
+  "rtp_max": null,
+  "notes": "Market rules come from the jurisdiction profile. Certification by an ISO/IEC 17025 lab (docs/CERTIFICATION.md).",
+  "verified": true
+}
