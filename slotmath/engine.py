@@ -52,6 +52,10 @@ class RoundOutcome:
 
 
 def play_round(cfg: GameConfig, rng: RNG, free_cfg: GameConfig | None = None) -> RoundOutcome:
+    if getattr(cfg, "kind", "lines") == "engine":  # slotengine game (decisions follow the game's policy here)
+        from slotengine import play_round as engine_round
+
+        return engine_round(cfg, rng, policy=cfg.policy or {"*": "first"})
     if getattr(cfg, "kind", "lines") == "grid":  # cluster / anywhere / ways / lines on a grid, with cascades
         from .grid import play_grid_round
 

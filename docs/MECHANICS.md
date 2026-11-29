@@ -1,67 +1,95 @@
-# Mechanics coverage
+# Mechanics coverage: 81 / 81
 
-Numbers follow the studio catalogue (`casino-game-skills`, `references/game-mechanics.md` §14.0).
+Every entry in the studio catalogue (`references/game-mechanics.md` §14.0) is built in `slotengine`.
+Commands: `python -m slotengine catalogue`, `python -m slotengine mechanics -v` (config of each plugin),
+`python -m slotmath provider-check <game>` (what a game uses, checked per provider).
 
-**Status:** ✅ done in this engine (math + live play + Stake export) · ⏳ not built yet · ⛔ not allowed on that provider.
+Stake column = Stake Engine status from the catalogue. Mechanics marked ❌ / decision / player-state run on
+live providers (own RGS, aggregators): the server handles decisions (`/api/decide`), player state and pools.
 
-`slotmath provider-check <game>` lists the mechanics a game actually uses and checks them against each provider.
+| # | Mechanic | How to build it in slotengine | Stake Engine |
+|---|---|---|---|
+| 1 | Variable reel heights ("Megaways" is a trademark) | `board.heights + pays:ways` | ✅ |
+| 2 | Cluster Pays | `pays:cluster` | ✅ |
+| 3 | Cascading / Tumbling Reels | `cascade` | ✅ |
+| 4 | Paylines | `pays:lines` | ✅ |
+| 5 | 243 Ways / All Ways | `pays:ways` | ✅ |
+| 6 | Hold & Win | `hold_and_win` | ✅ |
+| 7 | Free Spins | `free_spins` | ✅ |
+| 8 | Pick & Win | `pick (mode reveal | choose)` | ⚠️ reveal / bet mode |
+| 9 | Wild / Expanding Wild / Sticky Wild | `symbols.role=wild, expanding_wild, sticky` | ✅ |
+| 10 | Progressive Jackpot | `jackpot (pool) / hold_and_win.jackpots` | ❌ |
+| 11 | Mystery Symbols | `mystery` | ✅ |
+| 12 | Symbol Transformation | `transform` | ✅ |
+| 13 | Expanding Wild | `expanding_wild` | ✅ |
+| 14 | Sticky Symbols | `sticky` | ⚠️ in round |
+| 15 | Walking Wild | `walking` | ⚠️ in round |
+| 16 | Shifting Symbols | `walking (direction) / migrate` | ✅ |
+| 17 | Cascading / Avalanche | `cascade` | ✅ |
+| 18 | Expanding Reels | `reel_expansion` | ⚠️ in round |
+| 19 | Nudge Mechanic | `nudge` | 💡 |
+| 20 | Symbol Collection | `collect` | ⚠️ in round |
+| 21 | Progressive Multiplier | `cascade.multipliers / global_multiplier / free_spins.carry_ladder` | ✅ |
+| 22 | Multiplier Symbols | `symbols.role=multiplier (values, combine)` | ✅ |
+| 23 | Feature Upgrade | `free_spins.upgrades` | ✅ |
+| 24 | Multi-stage Bonus | `multi_stage` | ✅ |
+| 25 | Gamble Feature | `gamble` | ❌ |
+| 26 | Feature Meter / Charge Meter | `collect (scope feature | player)` | ⚠️ in round |
+| 27 | Split Symbols | `split` | ✅ |
+| 28 | Persistent Progression | `collect (scope player)` | ❌ |
+| 29 | Reel Modifier (umbrella) | `random_modifier` | ✅ |
+| 30 | Reel Lock | `reel_lock / respins (lock reels)` | ⚠️ in round |
+| 31 | Reel Respins | `respins (free) / paid_respin (live)` | ⚠️ in round |
+| 32 | Reel Swap | `reel_swap` | ✅ |
+| 33 | Reel Reorder | `reel_reorder` | ✅ |
+| 34 | Sticky Reels | `reel_lock` | ⚠️ in round |
+| 35 | Reel Expansion | `reel_expansion / hold_and_win.extra_rows` | ⚠️ in round |
+| 36 | Hidden Reels | `hidden_reels + board.hidden` | ⚠️ in round |
+| 37 | Split Reels | `fill.zones` | ✅ |
+| 38 | Bonus Reel | `bonus_reel` | ✅ |
+| 39 | Symbol Upgrade | `upgrade (+ hold_and_win upgrader)` | ✅ |
+| 40 | Symbol Downgrade | `downgrade` | ✅ |
+| 41 | Symbol Merge | `merge` | ✅ |
+| 42 | Symbol Split | `split` | ✅ |
+| 43 | Symbol Multiplication | `clone` | ✅ |
+| 44 | Symbol Migration | `migrate` | ✅ |
+| 45 | Symbol Evolution | `evolve` | ⚠️ in round |
+| 46 | Symbol Removal | `remove` | ✅ |
+| 47 | Symbol Substitution | `substitute` | ✅ |
+| 48 | Random Wild | `random_wild` | ✅ |
+| 49 | Mega Wild | `mega_wild` | ✅ |
+| 50 | Multi-Wild | `multi_wild` | ✅ |
+| 51 | Left-to-Right Pays | `pays direction ltr` | ✅ |
+| 52 | Right-to-Left Pays | `pays direction rtl` | ✅ |
+| 53 | Both-Way Pays | `pays direction both` | ✅ |
+| 54 | All-Ways Pays | `pays:ways` | ✅ |
+| 55 | Adjacent Pays | `pays:adjacent` | ✅ |
+| 56 | Cluster Pays | `pays:cluster` | ✅ |
+| 57 | Scatter Pays | `pays:anywhere / pays:scatter` | ✅ |
+| 58 | Ways-to-Win | `pays:ways` | ✅ |
+| 59 | Payline Pays | `pays:lines` | ✅ |
+| 60 | Multi-line Wins | `pays (all wins summed)` | ✅ |
+| 61 | Overlapping Wins | `rule: lines overlap; cluster share_wilds` | ✅ |
+| 62 | Highest Win Only | `pays:lines (per line and direction)` | ✅ |
+| 63 | Win Combination Multiplication | `win_combination_multiplier` | ✅ |
+| 64 | Win Cap | `max_win_x` | ✅ |
+| 65 | Win Streak | `win_streak (+ cascade ladder)` | ⚠️ in round |
+| 66 | Bonus Wheel | `wheel` | ✅ |
+| 67 | Bonus Ladder | `ladder (mode progress | risk)` | ⚠️ in round |
+| 68 | Bonus Pick | `pick` | ⚠️ reveal / bet mode |
+| 69 | Bonus Upgrade | `free_spins.upgrades` | ✅ |
+| 70 | Bonus Respins | `free_spins.respin_on_no_win / respins` | ✅ |
+| 71 | Bonus Buy | `modes.<name>.start (+ cost, award)` | ✅ |
+| 72 | Bonus Choice | `free_spins.choices (live) / modes (Stake)` | ⚠️ reveal / bet mode |
+| 73 | Bonus Branching | `free_spins.branches / wheel feature segments` | ✅ |
+| 74 | Bonus Fusion | `several features in one round / multi_stage` | ✅ |
+| 75 | Bonus Retrigger | `free_spins.retrigger + max_spins` | ✅ |
+| 76 | Bonus Extension | `free_spins.extension` | ✅ |
+| 77 | Bonus Multiplication | `free_spins.multiplier / end_multiplier` | ✅ |
+| 78 | Bonus Jackpot | `wheel / hold_and_win jackpots, jackpot` | ❌ |
+| 79 | Bonus Survival | `survival` | ⚠️ in round |
+| 80 | Bonus Countdown | `free_spins.countdown (counts spins, never a clock)` | 💡 |
+| 81 | Bonus Collection | `collect / pick` | ✅ |
 
-## Core and win calculation
-
-| # | Mechanic | Engine | How | Stake | Own RGS / aggregator |
-|---|---|---|---|---|---|
-| 1 | Variable reel heights ("Megaways" is a trademark) | ⏳ | | ✅ (avoid the name) | ✅ |
-| 2 / 56 | Cluster Pays | ✅ | grid `pay.type: cluster`, `min_size`, `adjacency` 4 or 8 | ✅ | ✅ |
-| 3 / 17 | Cascading / Tumbling / Avalanche | ✅ | grid `cascade: true`; refill from the strip above (reels) or weighted draws | ✅ | ✅ |
-| 4 / 59 | Paylines | ✅ | line games (exact math) or grid `pay.type: lines` | ✅ | ✅ |
-| 5 / 54 / 58 | All Ways / Ways-to-Win | ✅ | grid `pay.type: ways` (pay × ways) | ✅ | ✅ |
-| 51 | Left-to-Right Pays | ✅ | default for lines and ways | ✅ | ✅ |
-| 52 / 53 | Right-to-Left / Both-Way Pays | ⏳ | | ✅ | ✅ |
-| 55 | Adjacent Pays | ✅ | cluster adjacency (orthogonal, or diagonal too) | ✅ | ✅ |
-| 57 | Scatter Pays / pay anywhere | ✅ | grid `pay.type: anywhere`; `scatter_pays` (x bet, highest tier ≤ count) | ✅ | ✅ |
-| 60 | Multi-line Wins | ✅ | all wins summed | ✅ | ✅ |
-| 61 | Overlapping Wins | ✅ | rule: each line pays; a wild can belong to several clusters | ✅ | ✅ |
-| 62 | Highest Win Only | ✅ | per line (pure-wild vs substituted) | ✅ | ✅ |
-| 63 | Win Combination Multiplication | ⏳ | | ✅ | ✅ |
-| 64 | Win Cap | ✅ | `max_win_x`; the engine ends the round; exact (FFT) or simulated RTP after the cap | ✅ required | ✅ |
-| 65 | Win Streak | ⏳ | (the cascade ladder covers streaks inside a spin) | ⚠️ in round | ✅ |
-
-## Bonus, multipliers, wilds
-
-| # | Mechanic | Engine | How | Stake | Own RGS / aggregator |
-|---|---|---|---|---|---|
-| 7 | Free Spins | ✅ | `free_spins.awards`, own reels / weights, `max_spins` | ✅ | ✅ |
-| 75 | Bonus Retrigger | ✅ | `retrigger`, capped by `max_spins` | ✅ capped | ✅ |
-| 77 | Bonus Multiplication | ✅ | `free_spins.multiplier` | ✅ | ✅ |
-| 21 | Progressive Multiplier | ✅ | `cascade_multipliers` ladder; `persistent_multiplier` keeps it through the bonus | ✅ resets at round end | ✅ |
-| 22 | Multiplier Symbols | ✅ | `multiplier_symbol`: weighted values, `add` or `multiply`, own `free_values` | ✅ | ✅ |
-| 71 | Bonus Buy | ✅ Stake export | `--mode bonus:buy,cost=auto` (exact conditional distribution) | ✅ bet mode | ⏳ live |
-| 9 | Wild | ✅ | substitutes / joins clusters | ✅ | ✅ |
-| 9 / 13 / 14 | Expanding / Sticky Wild | ⏳ | | ✅ / ⚠️ in round | ✅ |
-| 6 | Hold & Win | ⏳ | | ✅ no jackpot names | ✅ |
-| 8 / 68 | Pick & Win | ⏳ | | ⚠️ reveal only | ✅ (real picks need multi-request rounds) |
-| 10 / 78 | Progressive Jackpot | ⏳ | needs a jackpot server | ⛔ | ✅ 🔧 |
-| 25 / 67 risk | Gamble / risk ladder | ⏳ | | ⛔ | ✅ ⚖️ |
-| 11, 12, 16, 19 | Mystery, Transformation, Shifting, Nudge | ⏳ | | ✅ | ✅ |
-| 15, 18, 20 | Walking Wild, Expanding Reels, Symbol Collection | ⏳ | | ⚠️ in round | ✅ |
-| 23, 24, 26, 27, 28 | Feature Upgrade, Multi-stage, Meter, Split, Persistent Progression | ⏳ | | ✅ / ⚠️ / ⛔ (28) | ✅ |
-| 29–38 | Reel modifiers (lock, respin, swap, reorder, sticky, expansion, hidden, split, bonus reel) | ⏳ | | ✅ / ⚠️ | ✅ |
-| 39–47 | Symbol modifiers (upgrade, downgrade, merge, split, multiplication, migration, evolution, removal, substitution) | ⏳ | | ✅ / ⚠️ | ✅ |
-| 48–50 | Random Wild, Mega Wild, Multi-Wild | ⏳ | | ✅ | ✅ |
-| 66, 69, 70, 72–74, 76, 79–81 | Wheel, Upgrade, Respins, Choice, Branching, Fusion, Extension, Survival, Countdown, Collection | ⏳ | | ✅ / ⚠️ | ✅ |
-
-**Done: 23 of 81 catalogue entries**, covering every core pay type except variable heights, plus cascades, multipliers, free spins, bonus buy and the win cap.
-
-## Where to add the rest
-
-The grid engine (`slotmath/grid.py`) runs one spin as: draw the board → (modifiers) → evaluate → cascade → apply multipliers. Most ⏳ items slot in at one of these points:
-
-| Hook | Mechanics |
-|---|---|
-| after the draw, before evaluation | random / mega / multi wild, mystery reveal, symbol upgrade / transform / substitution, reel swap / reorder, expanding wild |
-| evaluation | both-way and right-to-left, win combination multiplication, split symbols |
-| cascade loop | symbol evolution, win streak, collection |
-| round loop (`play_grid_round`) | Hold & Win respins, sticky wilds and reel locks in free spins, feature upgrade, multi-stage bonus, wheel |
-| board shape | variable reel heights, expanding / hidden reels |
-
-Each modifier must be an RNG draw recorded in `draws`/`ranges` (so provably-fair replay and books stay exact) and must be decided by the engine, never by the client.
+The older `slotmath` line and grid engines remain for exact math (full-cycle enumeration);
+new games should use `slotengine` (see `slotengine/README.md`).

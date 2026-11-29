@@ -1,0 +1,53 @@
+{
+ "game": "Live Extras",
+ "fingerprint": "9ca2b95a77645135e274790f7441f72d2684d823b613a009fb85781d517f1347",
+ "mode": "base",
+ "cost": 1.0,
+ "rounds": 2000,
+ "seed": 1,
+ "bet_credits": 20,
+ "sum": 34119,
+ "sumsq": 16659391,
+ "wager": 40000.0,
+ "hits": 1627,
+ "base": 16835,
+ "max_credits": 2366,
+ "cap_hits": 0,
+ "spins": 2162,
+ "extra": 0,
+ "features": {
+  "vault": 57,
+  "free_spins": 18
+ },
+ "band_n": {
+  "0": 1349,
+  "-1": 373,
+  "1": 179,
+  "2": 60,
+  "5": 9,
+  "3": 20,
+  "4": 6,
+  "7": 1,
+  "6": 3
+ },
+ "band_sum": {
+  "0": 9445,
+  "-1": 0,
+  "1": 4804,
+  "2": 3474,
+  "5": 5182,
+  "3": 2745,
+  "4": 1657,
+  "7": 2366,
+  "6": 4446
+ },
+ "jackpots": {},
+ "policy": {
+  "*": "first",
+  "free_spins.choice": "random",
+  "respin_offer.offer": "no",
+  "gamble": "collect",
+  "ladder.step": "collect"
+ },
+ "seconds": 0.2
+}

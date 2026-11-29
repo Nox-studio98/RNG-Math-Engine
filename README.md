@@ -28,6 +28,40 @@ ISO/IEC 17025 accredited test lab (eCOGRA, GLI, iTech Labs, Gaming Associates).
 pip install -e ".[test]"
 ```
 
+## slotengine: the mechanics engine (81/81 mechanics)
+
+[`slotengine/`](slotengine/README.md) is a standalone engine for game rules:
+- **Plugins:** every mechanic is a plugin attached to a pipeline hook and configured in JSON.
+- **Events:** every round is a list of Stake-style events, used by the frontend, the books and the audit log.
+- **Draws:** every random draw is recorded, so rounds can be replayed and verified.
+- **Coverage:** **all 81 mechanics** in the studio catalogue: megaways, cluster, ways, lines in both directions, adjacent, cascade, every kind of wild, mystery/transform/upgrade/merge/split/clone/migrate, reel modifiers, Hold & Win, pick, wheel, ladder, survival, multi-stage, free spins with retrigger/upgrade/extension/countdown/choice/branching, bonus buy, gamble, jackpots and persistent progression.
+- **Dev tools:** `new-game`, `new-mechanic`, `trace`, `simulate`, `tune`, `price`.
+
+```bash
+python -m slotengine catalogue
+```
+
+```bash
+python -m slotengine trace slotengine/examples/coin_rush.json --seed 3
+```
+
+Examples: `slotengine/examples/` (Shifting Ways, Coin Rush, Cluster Mania 8x8,
+Live Extras). The server plays them directly (products `*_mga`, `coin_rush_ukgc`),
+including player decisions (`/api/decide`), player state and jackpot pools.
+
+## Exporting a PAR sheet
+
+A PAR sheet can be exported for any game (line, grid, engine) as **Excel, CSV (zip),
+JSON, HTML or Markdown**. Line games use the exact math; grid and engine games use
+Monte Carlo with a 99% CI, broken down by bet mode.
+
+```bash
+python -m slotmath par-export slotengine/examples/coin_rush.json PAR.xlsx PAR.html
+```
+
+On the server: `GET /api/par?product=<id>&format=xlsx`, or the links in the "Thông
+tin pháp lý" tab. Samples: `docs/engine/PAR_*.xlsx|html|md`.
+
 ## Big boards (7x7, 8x8 …) and mechanics
 
 A grid engine for any board size: **cluster pays, pay anywhere, ways, lines**,
@@ -188,6 +222,7 @@ slotmath/
   providers.py  provider profiles + mechanic detection/gating
   stake.py      Stake Engine export (books, LUT, index), importance sampling, validation
   stake_rgs.py  local Stake RGS emulator
+slotengine/     standalone mechanics engine (core, pays, runtime, mechanics/, sim, tune, par, catalogue, CLI)
 frontend/       built-in UI + sdk.js (SDK for custom frontends) + pf-verify.js
 examples/       lucky_fruits: example package (math in CSV, its own frontend on the SDK)
 jurisdictions/  market profiles (JSON)
@@ -201,7 +236,8 @@ docs/
   PLATFORM.md         jurisdiction, wallet, recovery, frontend, API
   IMPORT.md           importing a package, CSV/Excel math formats, JS SDK
   PROVIDERS.md        choosing a provider, the Stake Engine flow, event payloads
-  MECHANICS.md        the 81 mechanics: what's done, what isn't
+  MECHANICS.md        the 81 mechanics, 81/81 built in slotengine
+  engine/             PAR sheets of the engine examples (xlsx, html, md)
 ```
 
 ## Before submitting to the lab

@@ -76,8 +76,36 @@ class Mechanic:
     stateful_bonus: bool = False   # state carried inside the bonus only (allowed when stateless)
 
 
+def engine_mechanics(cfg) -> list[tuple[Mechanic, str]]:
+    """(mechanic, stake status) for a slotengine game: pays, options and every plugin instance."""
+    out: list[tuple[Mechanic, str]] = []
+    names = {n: name for n, name, _, _ in __import__("slotengine.catalogue", fromlist=["x"]).CATALOGUE}
+    for ev in cfg.base.evaluators:
+        num = {"lines": 4, "ways": 5, "cluster": 2, "anywhere": 57, "adjacent": 55, "scatter": 57}[ev.spec["type"]]
+        out.append((Mechanic(num, names[num], ev.spec["type"]), "ok"))
+        d = ev.spec.get("direction")
+        if d in ("rtl", "both"):
+            out.append((Mechanic(52 if d == "rtl" else 53, names[52 if d == "rtl" else 53], d), "ok"))
+    if cfg.base.heights:
+        out.append((Mechanic(1, names[1], "variable heights"), "ok"))
+    if any(ph.cascade for ph in cfg.phases.values()):
+        out.append((Mechanic(3, names[3], "cascade"), "ok"))
+    if cfg.max_win_x:
+        out.append((Mechanic(64, names[64], f"{cfg.max_win_x:,}x"), "ok"))
+    for m, ms in cfg.modes.items():
+        if ms.get("start"):
+            out.append((Mechanic(71, names[71], f"mode {m} (cost {ms.get('cost', 1)})"), "ok"))
+    for p in cfg.plugins():
+        st = getattr(p, "stake_status", p.stake)
+        for n in p.numbers[:1]:
+            out.append((Mechanic(n, p.title, p.uid, stateful_bonus=st == "in_round"), st))
+    return out
+
+
 def detect_mechanics(cfg) -> list[Mechanic]:
-    """Catalogue mechanics present in a game config (line or grid)."""
+    """Catalogue mechanics present in a game config (line, grid or slotengine)."""
+    if getattr(cfg, "kind", "lines") == "engine":
+        return [m for m, _ in engine_mechanics(cfg)]
     out: list[Mechanic] = []
     add = lambda n, name, detail="", sb=False: out.append(Mechanic(n, name, detail, sb))  # noqa: E731
     kind = getattr(cfg, "kind", "lines")
@@ -134,6 +162,19 @@ def check_provider(cfg, provider: Provider, product: Any = None) -> list[Finding
         add("win cap (#64)", "PASS" if ok else "FAIL",
             f"{cfg.max_win_x:,}x" if ok else f"{provider.name} requires a max win per round (max_win_x)")
     fs = getattr(cfg, "free_spins", None)
+    if getattr(cfg, "kind", "lines") == "engine":
+        for m, st in engine_mechanics(cfg):
+            if st in ("forbidden", "decision", "player_state") and provider.stateless:
+                why = {"forbidden": "not allowed on this provider",
+                       "decision": "needs a player decision mid-round (use a bet mode or a reveal instead)",
+                       "player_state": "keeps state between paid rounds"}[st]
+                add(f"#{m.number} {m.name}", "FAIL", f"{m.detail}: {why}")
+            elif st == "skill":
+                add(f"#{m.number} {m.name}", "WARN", f"{m.detail}: studio recommendation applies")
+        if provider.require_bounded_retrigger:
+            unbounded = [f.uid for f in cfg.features if f.key == "free_spins" and f.spec.get("retrigger") and not f.spec.get("max_spins")]
+            add("bounded retrigger (#75)", "WARN" if unbounded else "PASS",
+                f"set max_spins on {unbounded}" if unbounded else "every retrigger is capped")
     if provider.require_bounded_retrigger and fs and fs.retrigger:
         cap = getattr(cfg, "max_free_spins", None)
         add("bounded retrigger (#75)", "PASS" if cap else "WARN",

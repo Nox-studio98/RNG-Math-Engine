@@ -1,0 +1,19 @@
+{
+  "id": "coin_rush_mga",
+  "provider": "own_rgs",
+  "currency": "EUR",
+  "default_line_bet": 1,
+  "game": "../slotengine/examples/coin_rush.json",
+  "jurisdiction": "MGA",
+  "rng": "provably_fair",
+  "line_bets": [
+    1,
+    2,
+    5,
+    10
+  ],
+  "autoplay": true,
+  "turbo": true,
+  "max_autoplay_rounds": 100,
+  "min_round_ms": 1000
+}

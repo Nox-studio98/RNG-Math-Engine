@@ -165,6 +165,7 @@ function enterGame(state) {
   document.querySelectorAll("#game .pf-only").forEach((x) => x.classList.toggle("hidden", !state.provably_fair));
 
   buildReels(initialWindow());
+  renderModes();
   updateMeters(state.balance, 0);
   updateStats(state.stats);
   tickClock();
@@ -329,6 +330,7 @@ function showWins(spin, celebrate) {
 
 // Present a full round. Never shorter than the jurisdiction's minimum round duration.
 async function present(round, startedAt) {
+  if (round.kind === "engine") return presentEngine(round, startedAt, 0);
   const s = st.settings;
   const turbo = s.turbo && $("#turbo").checked;
   const spinMs = turbo ? 550 : 1300;
@@ -447,6 +449,217 @@ async function playSpin(spin, spinMs, turbo, celebrate, before) {
   }
 }
 
+// ---------------------------------------------------------------- slotengine games: event player
+// Every engine round is a list of events; the server decided everything, the client only plays it.
+const ENG = { hold: null };
+
+function roleOf(sym) { return ((st.game.symbols || {})[sym] || {}).role; }
+
+function cellLabel(sym, value, coin) {
+  if (value == null) return null;
+  const role = roleOf(sym);
+  if (role === "coin") return money(value * coin);
+  if (role === "wild") return `W×${value}`;
+  return `×${value}`;
+}
+
+function engBoard(ev, coin, opts = {}) {
+  const b = ev.board;
+  if (!b) return;
+  const reels = $("#reels");
+  const maxRows = Math.max(...b.map((c) => c.length));
+  const cell = Math.max(28, Math.min(92, Math.floor((Math.min(globalThis.innerWidth, 980) - 48) / b.length),
+    Math.floor((globalThis.innerHeight * 0.58) / maxRows)));
+  reels.innerHTML = "";
+  reels.style.setProperty("--cell", `${cell}px`);
+  reels.style.setProperty("--rows", maxRows);
+  reels.style.gridTemplateColumns = `repeat(${b.length}, var(--cell))`;
+  const vals = {}, counts = {}, sticky = new Set();
+  (ev.values || []).forEach((v) => (vals[`${v.row},${v.reel}`] = v.value));
+  (ev.counts || []).forEach((v) => (counts[`${v.row},${v.reel}`] = v.count));
+  (ev.sticky || []).forEach((v) => sticky.add(`${v.row},${v.reel}`));
+  b.forEach((col, c) => {
+    const strip = el("div", { class: "strip" });
+    const h = (cell * maxRows) / Math.max(1, col.length);
+    col.forEach((sym, r) => {
+      const key = `${r},${c}`;
+      const n = symNode(sym);
+      n.style.height = `${h}px`;
+      n.dataset.pos = key;
+      const lab = cellLabel(sym, vals[key], coin);
+      if (lab) n.querySelector(".sym").textContent = lab;
+      if (counts[key] > 1) n.querySelector(".sym").textContent += ` ×${counts[key]}`;
+      if (sticky.has(key)) n.classList.add("sticky");
+      if (opts.drop && opts.drop.has(key)) n.classList.add("drop");
+      strip.append(n);
+    });
+    const reel = el("div", { class: "reel", "data-reel": c, style: `height:${cell * maxRows}px` }, strip);
+    if (ev.active && !ev.active[c]) reel.classList.add("inactive");
+    reels.append(reel);
+  });
+  sizeOverlay();
+}
+
+function engHighlight(positions) {
+  const hit = new Set(positions.map((p) => `${p.row},${p.reel}`));
+  document.querySelectorAll("#reels .cell").forEach((n) => n.classList.toggle("hit", hit.has(n.dataset.pos)));
+  document.querySelectorAll("#reels .cell").forEach((n) => n.classList.toggle("dim", hit.size > 0 && !hit.has(n.dataset.pos)));
+}
+
+function holdRender(coin) {
+  const H = ENG.hold;
+  const board = [];
+  for (let c = 0; c < H.cols; c++) {
+    const col = [];
+    for (let r = 0; r < H.rows; r++) col.push(H.cells[`${r},${c}`] ? "C" : "·");
+    board.push(col);
+  }
+  const values = Object.entries(H.cells).map(([k, v]) => ({ row: +k.split(",")[0], reel: +k.split(",")[1], value: v.value }));
+  engBoard({ board, values }, coin);
+  for (const [k, v] of Object.entries(H.cells)) {
+    const n = document.querySelector(`#reels .cell[data-pos="${k}"] .sym`);
+    if (n && v.kind !== "coin") n.textContent = v.kind.replace("jackpot:", "") + (v.value ? ` ${money(v.value * coin)}` : "");
+  }
+}
+
+function prizeText(p, coin) {
+  const [k, a] = String(p).split(":");
+  return { credits: () => money(+a * coin), multiplier: () => `×${a}`, feature: () => `bonus ${a}`,
+           jackpot: () => `${a}`, collect: () => "KẾT THÚC", respin: () => "quay lại" }[k]?.() || p;
+}
+
+async function presentEngine(round, startedAt, from) {
+  const coin = round.coin;
+  const turbo = st.settings.turbo && $("#turbo").checked;
+  const T = (ms) => sleep(turbo ? ms / 2 : ms);
+  const ldwBlocked = st.settings.no_ldw_celebration && round.win <= round.total_bet;
+  if (from === 0) { clearHits(); $("#fs-bar").classList.add("hidden"); banner(""); }
+  for (let i = from; i < round.events.length; i++) {
+    const e = round.events[i];
+    switch (e.type) {
+      case "reveal":
+        engBoard(e, coin, { drop: new Set(e.board.flatMap((col, c) => col.map((_, r) => `${r},${c}`))) });
+        await T(e.gameType === "basegame" ? 650 : 450);
+        break;
+      case "winInfo": {
+        engHighlight(e.wins.flatMap((w) => w.positions));
+        $("#win-info").textContent = e.wins.map((w) => `${w.kind}× ${symInfo(w.symbol).label}${w.meta && w.meta.ways > 1 ? ` (${w.meta.ways} ways)` : ""} = ${money(w.win * coin)}`).join(" · ")
+          + (e.multiplier > 1 ? `  (×${e.multiplier})` : "");
+        await T(750);
+        break;
+      }
+      case "tumbleBoard": {
+        document.querySelectorAll("#reels .cell.hit").forEach((n) => n.classList.add("pop"));
+        await T(230);
+        const fresh = new Set();
+        e.board.forEach((col, c) => { const k = e.explodingSymbols.filter((x) => x.reel === c).length; for (let r = 0; r < k; r++) fresh.add(`${r},${c}`); });
+        engBoard(e, coin, { drop: fresh });
+        await T(330);
+        break;
+      }
+      case "setTumbleWin": case "setWin": updateMeters(null, e.amount * coin); break;
+      case "setTotalWin": case "finalWin": updateMeters(null, e.amount * coin); break;
+      case "updateGlobalMult": banner(`Hệ số ×${e.globalMult}`); await T(400); break;
+      case "applyMultiplier": banner(`Hệ số ×${e.multiplier}: ${money(e.before * coin)} → ${money(e.amount * coin)}`); await T(1000); break;
+      case "freeSpinTrigger": banner(`FREE SPINS! ${e.totalFs} lượt`); await T(1300); break;
+      case "updateFreeSpin": $("#fs-bar").textContent = `Free spin ${e.amount} / ${e.total}`; $("#fs-bar").classList.remove("hidden"); break;
+      case "freeSpinRetrigger": banner(`Retrigger +${e.added} lượt`); await T(700); break;
+      case "bonusExtend": banner(`Gia hạn +${e.added} lượt`); await T(600); break;
+      case "bonusUpgrade": banner(`Nâng cấp bonus: cấp ${e.level}, hệ số ×${e.multiplier}`); await T(900); break;
+      case "bonusMultiplier": banner(`Nhân cuối bonus ×${e.multiplier}`); await T(900); break;
+      case "freeSpinEnd": $("#fs-bar").classList.add("hidden"); banner(`Free spins kết thúc: ${money(e.amount * coin)}`); await T(900); break;
+      case "holdTrigger":
+        ENG.hold = { cols: st.game.cols, rows: st.game.rows, cells: {} };
+        e.coins.forEach((x) => (ENG.hold.cells[`${x.row},${x.reel}`] = { kind: "coin", value: x.value }));
+        holdRender(coin); banner(`HOLD & WIN: ${e.respins} lượt respin`); await T(1100); break;
+      case "addCoins":
+        e.coins.forEach((x) => (ENG.hold.cells[`${x.row},${x.reel}`] = { kind: x.kind, value: x.value }));
+        holdRender(coin); await T(450); break;
+      case "expandReel": if (ENG.hold && e.rows) { ENG.hold.rows = e.rows; holdRender(coin); } banner("Mở rộng reel"); await T(500); break;
+      case "updateRespins": $("#fs-bar").textContent = `Respin còn ${e.left}`; $("#fs-bar").classList.remove("hidden"); await T(250); break;
+      case "collect": banner(`Thu coin: ${money(e.amount * coin)}`); await T(900); break;
+      case "holdEnd": ENG.hold = null; $("#fs-bar").classList.add("hidden"); break;
+      case "pickStart": banner(`Chọn ô: ${e.tiles} ô`); await T(700); break;
+      case "pickReveal": banner(`Ô ${e.index + 1}: ${prizeText(e.prize, coin)}`); await T(650); break;
+      case "pickEnd": banner(`Pick: ${money(e.amount * coin)}`); await T(700); break;
+      case "wheelSpin": banner(`Vòng quay → ${prizeText(e.segment, coin)}`); await T(1400); break;
+      case "ladderStep": banner(e.result === "fall" ? "Rơi khỏi thang!" : `Thang: bậc ${e.level} (${money(e.prize * coin)})`); await T(600); break;
+      case "survivalRound": banner(`Vòng ${e.round}: còn ${e.lives} mạng, +${money(e.prize * coin)}`); await T(600); break;
+      case "stageStart": banner(`Giai đoạn ${e.stage}`); await T(700); break;
+      case "bonusBranch": banner(`Nhánh bonus ${e.path}`); await T(700); break;
+      case "updateCountdown": $("#fs-bar").textContent = `Mục tiêu ${e.progress}/${e.goal} (còn ${e.left} lượt)`; break;
+      case "collectionUpdate": $("#win-info").textContent = `Thu thập: ${e.count}/${e.target}`; break;
+      case "collectionReward": banner("Phần thưởng thu thập!"); await T(800); break;
+      case "jackpotWin": banner(`JACKPOT ${e.tier}: ${money(e.amount * coin)}`); await T(1600); break;
+      case "gambleResult": banner(e.win ? `Gamble thắng: ${money(e.amount * coin)}` : "Gamble thua"); await T(900); break;
+      case "wincap": banner(`MAX WIN ${money(e.amount * coin)}`); await T(1200); break;
+      case "bonusBuy": banner(`Mua bonus: ${e.feature}`); await T(600); break;
+      case "decision": break;
+      default:
+        if (e.board) { engBoard(e, coin); banner(engLabel(e)); await T(600); }
+        else if (engLabel(e)) { banner(engLabel(e)); await T(500); }
+    }
+  }
+  if (round.pending) return engineDecision(round, startedAt);
+  if (round.win > 0 && !ldwBlocked) {
+    const pop = $("#win-pop");
+    pop.textContent = money(round.win);
+    pop.classList.remove("hidden");
+  }
+  const remaining = st.settings.min_round_ms - (performance.now() - startedAt);
+  if (remaining > 0) await sleep(remaining);
+}
+
+function engLabel(e) {
+  return ({ addWilds: "Wild ngẫu nhiên!", megaWild: "Mega wild!", spawnWilds: "Wild lan ra!", expandWild: "Wild mở rộng!",
+    mysteryReveal: `Mystery → ${e.symbol}`, transformSymbols: "Biến đổi symbol", upgradeSymbols: "Nâng cấp symbol",
+    downgradeSymbols: "Hạ cấp symbol", mergeSymbols: "Gộp symbol", splitSymbols: "Symbol đôi", cloneSymbol: "Nhân bản symbol",
+    migrateSymbols: "Symbol di chuyển", removeSymbols: "Loại bỏ symbol", substituteSymbols: "Thay thế symbol",
+    swapReels: "Đổi reel", reorderReels: "Xếp lại reel", nudgeReels: "Nudge!", bonusReel: `Bonus reel: ${e.result}`,
+    reelModifier: `Modifier: ${e.modifier}`, stickySymbols: "Symbol dính", walkSymbols: "Wild di chuyển",
+    lockReels: "Khoá reel", unlockReel: "Mở reel ẩn!", evolveSymbols: "Symbol tiến hoá", updateStreak: e.count > 1 ? `Chuỗi thắng ${e.count}` : "",
+    respinTrigger: `Respin ×${e.respins}`, bonusRespin: "Respin miễn phí", countdownReward: "Đạt mục tiêu!", fullBoard: "FULL BOARD!" })[e.type] ?? "";
+}
+
+function engineDecision(round, startedAt) {
+  const p = round.pending;
+  return new Promise((resolve) => {
+    const box = el("div", {}, el("h2", {}, p.prompt || "Lựa chọn"),
+      el("p", { class: "muted" }, p.cost ? `Giá: ${money(p.cost)}` : ""));
+    const row = el("div", { style: "display:flex;gap:8px;flex-wrap:wrap" });
+    for (const o of p.options) {
+      row.append(el("button", { class: "btn", onclick: async () => {
+        closePanel();
+        try {
+          const next = await api("POST", "/api/decide", { session_id: st.session.session_id, round_id: round.round_id, choice: o });
+          await presentEngine(next, startedAt, round.events.length);
+          Object.assign(round, next);
+        } catch (err) { toast(err.message); }
+        resolve();
+      } }, String(o)));
+    }
+    box.append(row);
+    openPanel(box);
+  });
+}
+
+function renderModes() {
+  const box = $("#modes");
+  box.innerHTML = "";
+  st.mode = "base";
+  const g = st.game;
+  if (g.kind !== "engine" || !st.settings.feature_buy) return;
+  for (const [name, m] of Object.entries(g.modes || {})) {
+    if (!m.start) continue;
+    box.append(el("button", { class: "btn small", onclick: () => {
+      if (st.busy) return;
+      if (!confirm(`Mua ${m.start} với giá ${money(totalBet() * m.cost)}?`)) return;
+      st.mode = name;
+      doSpin();
+    } }, `Mua ${m.start} ×${m.cost}`));
+  }
+}
+
 // ---------------------------------------------------------------- spin flow
 function setBusy(b) {
   st.busy = b;
@@ -465,8 +678,9 @@ async function doSpin() {
   let round;
   try {
     round = await api("POST", "/api/spin", {
-      session_id: st.session.session_id, line_bet: lineBet(), request_id: crypto.randomUUID(),
+      session_id: st.session.session_id, line_bet: lineBet(), request_id: crypto.randomUUID(), mode: st.mode || "base",
     });
+    st.mode = "base";
   } catch (e) {
     setBusy(false);
     stopAutoplay();
@@ -588,8 +802,30 @@ function gridPaytable() {
   return el("div", {}, ...parts);
 }
 
+function enginePaytable() {
+  const g = st.game;
+  const coin = lineBet() / (g.credit_unit || 1);
+  const parts = [el("h2", {}, `Bảng thưởng — ${g.name}`), el("p", { class: "muted" }, `Theo tổng cược ${money(totalBet())}.`)];
+  const label = { lines: "line", ways: "reel liên tiếp (ways)", cluster: "cụm ≥", anywhere: "số lượng ≥", adjacent: "liền kề", scatter: "scatter" };
+  for (const p of g.pays) {
+    if (p.type === "scatter") {
+      parts.push(el("p", {}, `${symInfo(p.symbol).label} scatter: ` + Object.entries(p.pays).map(([k, v]) => `${k}+ = ${money(v * coin)}`).join(", ")));
+      continue;
+    }
+    const tiers = [...new Set(Object.values(p.paytable).flatMap((t) => Object.keys(t).map(Number)))].sort((a, b) => a - b);
+    parts.push(el("h3", {}, `${label[p.type] || p.type}${p.direction && p.direction !== "ltr" ? ` (${p.direction === "both" ? "hai chiều" : "phải sang trái"})` : ""}`));
+    parts.push(el("table", {}, el("tr", {}, el("th", {}, "Symbol"), ...tiers.map((k) => el("th", {}, String(k)))),
+      ...Object.entries(p.paytable).map(([sym, t]) => el("tr", {}, el("td", {}, miniWindow([[sym]])), ...tiers.map((k) => el("td", {}, t[k] ? money(t[k] * coin) : "—"))))));
+  }
+  if (g.features.length) parts.push(el("p", {}, "Tính năng: " + g.features.map((f) => `${f.name} (${f.type})`).join(", ")));
+  if (g.max_win_x) parts.push(el("p", {}, `Thắng tối đa ${g.max_win_x.toLocaleString()}× tổng cược mỗi ván.`));
+  if (st.settings.display_rtp) parts.push(el("p", {}, `RTP: ${(g.rtp * 100).toFixed(2)}% (mô phỏng, 99%: ${(g.rtp_ci[0] * 100).toFixed(2)}–${(g.rtp_ci[1] * 100).toFixed(2)}%).`));
+  return el("div", {}, ...parts);
+}
+
 function paytablePanel() {
   const g = st.game;
+  if (g.kind === "engine") return enginePaytable();
   if (g.kind === "grid") return gridPaytable();
   const lb = lineBet();
   const counts = Array.from({ length: g.reels }, (_, k) => k + 1).filter((k) => Object.values(g.paytable).some((p) => p[k]));
@@ -635,7 +871,12 @@ async function historyPanel() {
       (r.free_spins && r.free_spins.length ? ` · ${r.free_spins.length} free spins` : "") +
       (r.status !== "COMPLETED" ? ` · ${r.status}${r.void_reason ? " (" + r.void_reason + ")" : ""}` : "");
     const d = el("details", {}, el("summary", {}, head));
-    if (r.base) {
+    if (r.kind === "engine") {
+      const rev = (r.events || []).find((e) => e.type === "reveal");
+      if (rev) d.append(miniWindow(rev.board[0].map((_, row) => rev.board.map((col) => col[row] ?? ""))));
+      d.append(el("p", { class: "muted" }, `features: ${(r.features || []).join(", ") || "—"} · ${r.events.length} events` + (r.pending ? " · đang chờ quyết định" : "")));
+      d.append(el("p", { class: "mono muted" }, `round ${r.round_id}` + (r.nonce != null ? ` · nonce ${r.nonce}` : "")));
+    } else if (r.base) {
       const hits = r.base.line_wins.flatMap((w) => w.positions);
       d.append(el("div", {}, el("small", { class: "muted" }, "Base spin"), el("br"), miniWindow(r.base.window, hits)));
       r.free_spins.forEach((f, k) => {
@@ -709,7 +950,9 @@ function rulesPanel() {
       el("tr", {}, el("th", {}, "Mức cược cho bạn"), el("td", {}, s.line_bets.map((b) => money(b * g.bet_multiplier)).join(", ") || "—")),
       el("tr", {}, el("th", {}, "Thắng tối đa"), el("td", {}, g.max_win_x ? `${g.max_win_x}× tổng cược` : "không giới hạn")),
       el("tr", {}, el("th", {}, "RTP"), el("td", {}, `${(g.rtp * 100).toFixed(4)}%`)),
-      el("tr", {}, el("th", {}, "Game fingerprint"), el("td", { class: "mono" }, g.fingerprint))));
+      el("tr", {}, el("th", {}, "Game fingerprint"), el("td", { class: "mono" }, g.fingerprint))),
+    el("p", {}, "PAR sheet: ", ...["xlsx", "html", "csv", "json", "md"].flatMap((f, i) => [i ? " · " : "",
+      el("a", { href: `/api/par?product=${encodeURIComponent(st.session.product)}&format=${f}`, class: "ok" }, f.toUpperCase())])));
 }
 
 // ---------------------------------------------------------------- wiring

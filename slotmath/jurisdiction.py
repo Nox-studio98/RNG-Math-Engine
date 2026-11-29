@@ -109,6 +109,7 @@ class Product:
     max_autoplay_rounds: int | None = None
     frontend_path: Path | None = None      # custom frontend build (None = built-in UI)
     provider: str = "own_rgs"              # publisher / RGS profile (providers/*.json)
+    credit_unit: int = 1                   # credits per minor money unit (engine games with fine bet_credits)
     game: AnyGame = field(init=False)
 
     def __post_init__(self) -> None:
@@ -134,6 +135,7 @@ class Product:
             max_autoplay_rounds=d.get("max_autoplay_rounds"),
             frontend_path=(path.parent / d["frontend"]).resolve() if d.get("frontend") else None,
             provider=d.get("provider", "own_rgs"),
+            credit_unit=int(d.get("credit_unit", 1)),
         )
 
     # ---- effective runtime settings: the stricter of product and jurisdiction
@@ -150,7 +152,11 @@ class Product:
         return max(self.min_round_ms, self.jurisdiction.min_round_ms or 0)
 
     def total_bet(self, line_bet: int) -> int:
-        return line_bet * self.game.n_lines
+        return line_bet * self.game.n_lines // self.credit_unit
+
+    def money(self, credits: int, line_bet: int) -> int:
+        """Win in minor units; with credit_unit > 1 fractions of a minor unit are rounded down."""
+        return credits * line_bet // self.credit_unit
 
     def allowed_line_bets(self, age: int | None = None) -> tuple[int, ...]:
         limit = self.jurisdiction.max_stake_for_age(age)
@@ -206,8 +212,10 @@ def check_compliance(product: Product, gm=None) -> list[Finding]:
     if not j.feature_buy:
         add("feature buy", True, "game has no feature buy")
 
-    add("bet levels", all(b > 0 for b in product.line_bets) and product.default_line_bet in product.line_bets,
-        f"line bets {list(product.line_bets)}, default {product.default_line_bet}")
+    add("bet levels", all(b > 0 for b in product.line_bets) and product.default_line_bet in product.line_bets
+        and all(b * cfg.n_lines % product.credit_unit == 0 for b in product.line_bets),
+        f"line bets {list(product.line_bets)}, default {product.default_line_bet}"
+        + (f", {product.credit_unit} credits per minor unit (wins rounded down to the minor unit)" if product.credit_unit > 1 else ""))
     add("currency", product.currency == j.currency, f"product {product.currency}, jurisdiction {j.currency}", warn=True)
     add("rng mode", product.rng in ("system", "provably_fair"), f"{product.rng}")
     add("profile verified", j.verified, "profile values must be confirmed with regulator / lab" if not j.verified else "verified", warn=True)

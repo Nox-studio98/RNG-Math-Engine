@@ -17,9 +17,10 @@ excel = ["openpyxl>=3.1"]
 
 [project.scripts]
 slotmath = "slotmath.cli:main"
+slotengine = "slotengine.cli:main"
 
 [tool.setuptools]
-packages = ["slotmath", "slotmath.gameserver"]
+packages = ["slotmath", "slotmath.gameserver", "slotengine", "slotengine.mechanics"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

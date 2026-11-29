@@ -1,0 +1,322 @@
+{
+ "type": "engine",
+ "name": "Live Extras",
+ "bet_credits": 20,
+ "board": {
+  "reels": 5,
+  "rows": 3
+ },
+ "symbols": {
+  "W": {
+   "role": "wild"
+  },
+  "S": {
+   "role": "scatter"
+  },
+  "G": {
+   "role": "scatter"
+  }
+ },
+ "fill": {
+  "type": "weights",
+  "weights": {
+   "A": 6,
+   "K": 7,
+   "Q": 8,
+   "J": 9,
+   "W": 1,
+   "S": 1,
+   "G": 1
+  }
+ },
+ "pays": [
+  {
+   "type": "lines",
+   "direction": "both",
+   "lines": [
+    [
+     1,
+     1,
+     1,
+     1,
+     1
+    ],
+    [
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    [
+     2,
+     2,
+     2,
+     2,
+     2
+    ],
+    [
+     0,
+     1,
+     2,
+     1,
+     0
+    ],
+    [
+     2,
+     1,
+     0,
+     1,
+     2
+    ],
+    [
+     0,
+     0,
+     1,
+     2,
+     2
+    ],
+    [
+     2,
+     2,
+     1,
+     0,
+     0
+    ],
+    [
+     1,
+     0,
+     0,
+     0,
+     1
+    ],
+    [
+     1,
+     2,
+     2,
+     2,
+     1
+    ],
+    [
+     0,
+     1,
+     1,
+     1,
+     0
+    ],
+    [
+     2,
+     1,
+     1,
+     1,
+     2
+    ],
+    [
+     1,
+     0,
+     1,
+     2,
+     1
+    ],
+    [
+     1,
+     2,
+     1,
+     0,
+     1
+    ],
+    [
+     0,
+     1,
+     0,
+     1,
+     0
+    ],
+    [
+     2,
+     1,
+     2,
+     1,
+     2
+    ],
+    [
+     1,
+     1,
+     0,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     2,
+     1,
+     1
+    ],
+    [
+     0,
+     0,
+     1,
+     0,
+     0
+    ],
+    [
+     2,
+     2,
+     1,
+     2,
+     2
+    ],
+    [
+     0,
+     2,
+     0,
+     2,
+     0
+    ]
+   ],
+   "paytable": {
+    "A": {
+     "3": 3,
+     "4": 8,
+     "5": 26
+    },
+    "K": {
+     "3": 2,
+     "4": 6,
+     "5": 21
+    },
+    "Q": {
+     "3": 2,
+     "4": 5,
+     "5": 16
+    },
+    "J": {
+     "3": 1,
+     "4": 4,
+     "5": 13
+    }
+   }
+  }
+ ],
+ "modifiers": [
+  {
+   "type": "collect",
+   "scope": "player",
+   "symbols": [
+    "G"
+   ],
+   "levels": [
+    {
+     "at": 15,
+     "reward": {
+      "trigger": "vault"
+     }
+    }
+   ]
+  }
+ ],
+ "features": [
+  {
+   "type": "free_spins",
+   "name": "free_spins",
+   "trigger": {
+    "symbol": "S",
+    "awards": {
+     "3": 10
+    }
+   },
+   "choices": [
+    {
+     "label": "15 spins x1",
+     "spins": 15,
+     "multiplier": 1
+    },
+    {
+     "label": "6 spins x3",
+     "spins": 6,
+     "multiplier": 3
+    }
+   ]
+  },
+  {
+   "type": "pick",
+   "name": "vault",
+   "nested_only": true,
+   "mode": "choose",
+   "tiles": 12,
+   "prizes": {
+    "credits:21": 6,
+    "credits:53": 4,
+    "credits:210": 1,
+    "multiplier:2": 1,
+    "collect": 3
+   }
+  },
+  {
+   "type": "ladder",
+   "name": "ladder",
+   "mode": "risk",
+   "trigger": {
+    "symbol": "G",
+    "min": 3
+   },
+   "climb": [
+    1,
+    2
+   ],
+   "levels": [
+    11,
+    21,
+    42,
+    84,
+    168
+   ]
+  },
+  {
+   "type": "paid_respin",
+   "name": "respin_offer",
+   "cost": 10
+  }
+ ],
+ "round": [
+  {
+   "type": "jackpot",
+   "chance": [
+    1,
+    20000
+   ],
+   "tiers": {
+    "MINOR": 9,
+    "GRAND": 1
+   },
+   "amounts": {
+    "MINOR": {
+     "pool": 1052,
+     "contribution_ppm": 5000
+    },
+    "GRAND": {
+     "pool": 10519,
+     "contribution_ppm": 2000
+    }
+   }
+  },
+  {
+   "type": "gamble",
+   "win_chance": [
+    1,
+    2
+   ],
+   "max_rounds": 3,
+   "max_amount": 2000
+  }
+ ],
+ "policy": {
+  "*": "first",
+  "free_spins.choice": "random",
+  "respin_offer.offer": "no",
+  "gamble": "collect",
+  "ladder.step": "collect"
+ },
+ "max_win_x": 2000
+}

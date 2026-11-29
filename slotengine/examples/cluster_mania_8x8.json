@@ -1,0 +1,229 @@
+{
+ "type": "engine",
+ "name": "Cluster Mania 8x8",
+ "bet_credits": 100,
+ "board": {
+  "reels": 8,
+  "rows": 8
+ },
+ "symbols": {
+  "W": {
+   "role": "wild"
+  },
+  "S": {
+   "role": "scatter"
+  },
+  "M": {
+   "role": "multiplier",
+   "combine": "add",
+   "values": {
+    "2": 400,
+    "3": 250,
+    "5": 150,
+    "10": 80,
+    "25": 30,
+    "50": 12,
+    "100": 5,
+    "250": 2,
+    "500": 1
+   }
+  }
+ },
+ "fill": {
+  "type": "weights",
+  "weights": {
+   "H1": 6,
+   "H2": 8,
+   "H3": 10,
+   "L1": 14,
+   "L2": 16,
+   "L3": 18,
+   "L4": 20,
+   "W": 2,
+   "S": 1,
+   "M": 1
+  }
+ },
+ "pays": [
+  {
+   "type": "cluster",
+   "min_size": 5,
+   "adjacency": 4,
+   "paytable": {
+    "H1": {
+     "5": 6,
+     "8": 17,
+     "12": 57,
+     "16": 172,
+     "20": 573
+    },
+    "H2": {
+     "5": 4,
+     "8": 11,
+     "12": 34,
+     "16": 115,
+     "20": 286
+    },
+    "H3": {
+     "5": 3,
+     "8": 9,
+     "12": 23,
+     "16": 72,
+     "20": 172
+    },
+    "L1": {
+     "5": 1,
+     "8": 4,
+     "12": 11,
+     "16": 34,
+     "20": 86
+    },
+    "L2": {
+     "5": 1,
+     "8": 3,
+     "12": 9,
+     "16": 29,
+     "20": 72
+    },
+    "L3": {
+     "5": 1,
+     "8": 3,
+     "12": 7,
+     "16": 23,
+     "20": 57
+    },
+    "L4": {
+     "5": 1,
+     "8": 2,
+     "12": 6,
+     "16": 17,
+     "20": 43
+    }
+   }
+  },
+  {
+   "type": "scatter",
+   "symbol": "S",
+   "pays": {
+    "3": 29,
+    "4": 143,
+    "5": 573
+   }
+  }
+ ],
+ "cascade": {
+  "enabled": true,
+  "multipliers": [
+   1,
+   1,
+   2,
+   3,
+   5
+  ]
+ },
+ "modifiers": [
+  {
+   "type": "split",
+   "symbols": [
+    "H1",
+    "H2"
+   ],
+   "cell_chance": [
+    1,
+    6
+   ]
+  },
+  {
+   "type": "upgrade",
+   "chance": [
+    1,
+    15
+   ],
+   "path": [
+    "L4",
+    "L3",
+    "L2",
+    "L1",
+    "H3",
+    "H2",
+    "H1"
+   ],
+   "count": {
+    "4": 1,
+    "8": 1
+   }
+  },
+  {
+   "type": "evolve",
+   "path": [
+    "L4",
+    "L3",
+    "L2"
+   ],
+   "stage_chance": [
+    1,
+    4
+   ]
+  }
+ ],
+ "features": [
+  {
+   "type": "free_spins",
+   "name": "free_spins",
+   "trigger": {
+    "symbol": "S",
+    "awards": {
+     "3": 8,
+     "4": 10,
+     "5": 12
+    }
+   },
+   "retrigger": true,
+   "max_spins": 40,
+   "end_multiplier": {
+    "1": 6,
+    "2": 3,
+    "3": 1
+   },
+   "phase": {
+    "modifiers": [
+     {
+      "type": "walking",
+      "symbols": [
+       "W"
+      ],
+      "direction": "left"
+     },
+     {
+      "type": "sticky",
+      "symbols": [
+       "M"
+      ],
+      "life": 3
+     },
+     {
+      "type": "win_streak",
+      "ladder": [
+       1,
+       2,
+       3,
+       5
+      ]
+     }
+    ]
+   }
+  }
+ ],
+ "modes": {
+  "bonus": {
+   "start": "free_spins",
+   "cost": 19,
+   "award": {
+    "8": 6,
+    "10": 3,
+    "12": 1
+   }
+  }
+ },
+ "max_win_x": 5000
+}

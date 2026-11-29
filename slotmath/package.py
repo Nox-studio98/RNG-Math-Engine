@@ -221,6 +221,15 @@ def load_math(path: str | Path, name: str | None = None) -> GameConfig:
             data = math_from_csv_dir(p)
     elif p.suffix.lower() == ".json":
         data = json.loads(p.read_text(encoding="utf-8"))
+        if data.get("type") == "engine":
+            from slotengine import EngineError, Game
+
+            if name:
+                data["name"] = name
+            try:
+                return Game(data)   # type: ignore[return-value]
+            except EngineError as exc:
+                raise PackageError(str(exc)) from exc
         if data.get("type") == "grid":
             from .grid import GridConfig
 
@@ -360,7 +369,14 @@ def import_package(src: str | Path, root: str | Path, progress=None) -> ImportRe
                     f"{gm.rtp_paid:.6%} (tolerance {tol:.4%}). Fix the math file or the stated RTP.")
 
         report.game_path.write_text(dump_config(cfg) + "\n", encoding="utf-8")
-        report.par_path.write_text(grid_par_sheet(cfg, gm) if is_grid(cfg) else par_sheet(cfg, gm), encoding="utf-8")
+        if getattr(cfg, "kind", "") == "engine":
+            from slotengine.par import par_sheet as engine_par
+            from .games import engine_math
+
+            report.par_path.write_text(engine_par(cfg, {m: (gm if m == "base" else engine_math(cfg, int(man.get("sim_rounds", 1_000_000)), mode=m))
+                                                        for m in cfg.modes}), encoding="utf-8")
+        else:
+            report.par_path.write_text(grid_par_sheet(cfg, gm) if is_grid(cfg) else par_sheet(cfg, gm), encoding="utf-8")
 
         fe_rel = None
         if man.get("frontend"):

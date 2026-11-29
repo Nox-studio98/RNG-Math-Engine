@@ -46,6 +46,8 @@ def cmd_analyze(a) -> int:
         print("WARNING:", warn)
     if getattr(cfg, "kind", "lines") == "grid":
         return _analyze_grid(cfg, a)
+    if getattr(cfg, "kind", "lines") == "engine":
+        return _analyze_engine(cfg, a)
     gm = GameMath.compute(cfg, progress=_progress("full cycle"))
     print(f"{cfg.name}  [{cfg.fingerprint()[:16]}]")
     print(f"  RTP total     {float(gm.rtp) * 100:.4f}%   exact {gm.rtp}")
@@ -66,6 +68,31 @@ def cmd_analyze(a) -> int:
     if a.target is not None:
         ok = abs(gm.rtp_paid - a.target) <= a.tolerance
         print(f"target RTP {a.target:.4%} ± {a.tolerance:.4%}: {'PASS' if ok else 'FAIL'}")
+        return 0 if ok else 1
+    return 0
+
+
+def _analyze_engine(cfg, a) -> int:
+    from slotengine.par import par_sheet as engine_par
+
+    from .games import engine_math
+
+    stats = {}
+    for mode in cfg.modes:
+        print(f"{cfg.name} [{mode}]: Monte Carlo, {a.rounds:,} rounds ...")
+        st = engine_math(cfg, a.rounds, mode=mode, progress=_progress(mode))
+        lo, hi = st.ci()
+        print(f"  RTP {st.rtp:.4%}  99% CI [{lo:.4%}, {hi:.4%}]  hit {st.hit_frequency:.3%}  std {st.std:.3f}")
+        stats[mode] = st
+    if a.out:
+        with open(a.out, "w", encoding="utf-8") as fh:
+            fh.write(engine_par(cfg, stats))
+        print(f"PAR sheet written to {a.out}")
+    if a.target is not None:
+        st = stats["base"]
+        tol = max(a.tolerance, st.half_width())
+        ok = abs(st.rtp - a.target) <= tol
+        print(f"target RTP {a.target:.4%} ± {tol:.4%}: {'PASS' if ok else 'FAIL'}")
         return 0 if ok else 1
     return 0
 
@@ -100,6 +127,24 @@ def _analyze_grid(cfg, a) -> int:
         ok = abs(m.rtp_paid - a.target) <= tol
         print(f"target RTP {a.target:.4%} ± {tol:.4%}: {'PASS' if ok else 'FAIL'}")
         return 0 if ok else 1
+    return 0
+
+
+def cmd_par_export(a) -> int:
+    from .games import compute_math, engine_math, is_engine
+    from .package import load_math
+    from .parexport import build_par, write_par
+
+    cfg = load_math(a.game)
+    if is_engine(cfg):
+        stats = {m: engine_math(cfg, a.rounds, mode=m, progress=_progress(m)) for m in cfg.modes}
+        data = build_par(cfg, mode_stats=stats)
+    else:
+        data = build_par(cfg, compute_math(cfg, rounds=a.rounds, progress=_progress("math")))
+    outs = a.out
+    for out in outs:
+        path = write_par(data, out, a.format if len(outs) == 1 else None)
+        print(f"wrote {path}  ({len(data.tables)} tables)")
     return 0
 
 
@@ -591,6 +636,13 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--workers", type=int, help="grid games: processes (default: all cores)")
     s.add_argument("--force-sim", action="store_true", help="grid games: simulate even if exact is possible")
     s.set_defaults(fn=cmd_analyze)
+
+    s = sub.add_parser("par-export", help="export a PAR sheet as xlsx / csv (zip) / json / html / md")
+    s.add_argument("game", help="game JSON (line, grid or engine), CSV folder or xlsx")
+    s.add_argument("out", nargs="+", help="output file(s); the format comes from the extension")
+    s.add_argument("--format", choices=["xlsx", "csv", "json", "html", "md"])
+    s.add_argument("--rounds", type=int, default=1_000_000, help="Monte Carlo rounds (grid / engine games)")
+    s.set_defaults(fn=cmd_par_export)
 
     s = sub.add_parser("simulate", help="Monte Carlo through the live engine, checked against exact math")
     s.add_argument("config")

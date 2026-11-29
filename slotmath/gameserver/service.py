@@ -30,7 +30,7 @@ from ..audit import AuditLog
 from ..config import GameConfig
 from ..engine import RoundOutcome, play_round
 from ..evaluator import SpinOutcome
-from ..games import compute_math, is_grid
+from ..games import compute_math, is_engine, is_grid
 from ..jurisdiction import Product, check_compliance, compliance_ok
 from ..rng import HmacStream, SystemRNG, commitment
 from .store import Store
@@ -113,7 +113,23 @@ def _grid_spin_view(cfg, s, money_per_credit: int) -> dict[str, Any]:
     }
 
 
+def engine_view(cfg, res, line_bet: int, unit: int = 1) -> dict[str, Any]:
+    """slotengine round: the frontend plays the event list (amounts in credits x ``coin``).
+    ``unit``: credits per minor money unit (wins rounded down to the minor unit)."""
+    p = res.pending
+    return {
+        "kind": "engine", "coin": line_bet / unit, "events": res.events,
+        "win": res.total_credits * line_bet // unit, "max_win_reached": res.max_win_reached,
+        "features": res.features, "jackpots": res.jackpots, "extra_cost": res.extra_cost * line_bet // unit,
+        "pending": None if p is None else {"key": p.key, "options": p.options, "cost": -(-p.cost * line_bet // unit),
+                                           "prompt": p.prompt},
+        "base": {"stops": [], "draws": res.draws, "ranges": res.ranges}, "free_spins": [],
+    }
+
+
 def round_view(cfg: GameConfig, o: RoundOutcome, line_bet: int) -> dict[str, Any]:
+    if is_engine(cfg):
+        return engine_view(cfg, o, line_bet)
     if is_grid(cfg):
         fs = cfg.free_spins
         free_cfg = cfg.free_game() if fs else cfg
@@ -198,6 +214,21 @@ class GameService:
             raise NotFound("session not found or closed")
         return row
 
+    def par(self, pid: str, fmt: str) -> tuple[bytes, str, str]:
+        """PAR sheet of a product's game, from the math loaded at start-up (cached)."""
+        from ..games import engine_math
+        from ..parexport import MIME, build_par, render
+
+        lp = self._product(pid)
+        cfg = lp.product.game
+        if is_engine(cfg):
+            data = build_par(cfg, mode_stats={m: (lp.math if m == "base" else
+                                                  engine_math(cfg, self.SIM_ROUNDS_IF_NO_CACHE, mode=m)) for m in cfg.modes})
+        else:
+            data = build_par(cfg, lp.math)
+        ext = {"csv": "zip"}.get(fmt, fmt)
+        return render(data, fmt), MIME[fmt], f"PAR_{pid}.{ext}"
+
     def list_products(self) -> list[dict[str, Any]]:
         return [
             {"id": pid, "game": l.product.game.name, "jurisdiction": l.product.jurisdiction.code,
@@ -231,7 +262,7 @@ class GameService:
         lp = self._product(s["product"])
         p, j, cfg, gm = lp.product, lp.product.jurisdiction, lp.product.game, lp.math
         unfinished = self.store.one(
-            "SELECT id FROM rounds WHERE session = ? AND status IN ('DEBITED','COMPLETED') AND presented = 0 "
+            "SELECT id FROM rounds WHERE session = ? AND status IN ('DEBITED','COMPLETED','AWAITING') AND presented = 0 "
             "ORDER BY created DESC LIMIT 1", (sid,))
         state = {
             "session_id": sid,
@@ -256,6 +287,7 @@ class GameService:
                 "display_session_time": j.display_session_time,
                 "no_ldw_celebration": j.no_ldw_celebration,
                 "display_rtp": j.display_rtp,
+                "feature_buy": j.feature_buy,
             },
             "game": self.game_info(p.id),
             "stats": {
@@ -277,6 +309,11 @@ class GameService:
         lp = self._product(pid)
         cfg, gm = lp.product.game, lp.math
         fs = cfg.free_spins
+        if is_engine(cfg):
+            info = self._engine_info(cfg, gm)
+            info["credit_unit"] = lp.product.credit_unit
+            info["bet_multiplier"] = cfg.bet_credits / lp.product.credit_unit
+            return info
         if is_grid(cfg):
             return self._grid_info(cfg, gm)
         return {
@@ -302,6 +339,27 @@ class GameService:
             "max_win_x": cfg.max_win_x,
             "rtp": round(gm.rtp_paid, 6),
             "hit_frequency": round(float(gm.hit_frequency), 6),
+        }
+
+    @staticmethod
+    def _engine_info(cfg, gm) -> dict[str, Any]:
+        strips = []
+        f = cfg.base.fill
+        if hasattr(f, "strips"):
+            strips = [list(s) for s in f.strips]
+        else:
+            for t in f.tables:
+                tot = sum(t.weights)
+                strips.append([s for s, w in zip(t.items, t.weights) for _ in range(max(1, round(30 * w / tot)))])
+        return {
+            "kind": "engine", "name": cfg.name, "fingerprint": cfg.fingerprint(),
+            "reels": cfg.n_cols, "cols": cfg.n_cols, "rows": cfg.rows, "bet_multiplier": cfg.bet_credits,
+            "strips": strips, "symbols": cfg.symbol_specs,
+            "pays": [ev.spec for ev in cfg.base.evaluators], "cascade": cfg.base.cascade,
+            "features": [{"name": x.name, "type": x.key} for x in cfg.features],
+            "modes": cfg.modes, "max_win_x": cfg.max_win_x, "paylines": [],
+            "rtp": round(gm.rtp_paid, 6), "rtp_simulated": True,
+            "rtp_ci": [round(x, 6) for x in gm.ci()], "hit_frequency": round(float(gm.hit_frequency), 6),
         }
 
     @staticmethod
@@ -361,7 +419,7 @@ class GameService:
         }
 
     # ---------------------------------------------------------------- spin
-    def spin(self, sid: str, line_bet: int, request_id: str | None = None) -> dict[str, Any]:
+    def spin(self, sid: str, line_bet: int, request_id: str | None = None, mode: str = "base") -> dict[str, Any]:
         s = self._session(sid)
         lp = self._product(s["product"])
         p, cfg = lp.product, lp.product.game
@@ -372,6 +430,8 @@ class GameService:
                 return self.get_round(sid, prev["id"])
 
         self.recover(session=sid)
+        if self.store.one("SELECT 1 FROM rounds WHERE session = ? AND status = 'AWAITING'", (sid,)):
+            raise Pending("the previous round is waiting for your decision")
         if self.store.one("SELECT 1 FROM rounds WHERE session = ? AND status IN ('NEW','DEBITED')", (sid,)):
             raise Pending("previous round is not settled yet; retry shortly")
 
@@ -382,7 +442,15 @@ class GameService:
         if s["last_round_at"] is not None and now - s["last_round_at"] < min_s:
             raise TooFast(f"minimum round duration is {p.effective_min_round_ms} ms")
 
-        total_bet = p.total_bet(line_bet)
+        mode = mode or "base"
+        cost = 1.0
+        if mode != "base":
+            if not is_engine(cfg) or mode not in cfg.modes:
+                raise Forbidden(f"unknown bet mode {mode}")
+            if cfg.modes[mode].get("start") and not p.jurisdiction.feature_buy:
+                raise Forbidden(f"feature buy is not allowed in {p.jurisdiction.code}")
+            cost = float(cfg.modes[mode].get("cost", 1))
+        total_bet = int(round(p.total_bet(line_bet) * cost))
         rid = str(uuid.uuid4())
         with self.store.tx() as c:
             c.execute(
@@ -417,14 +485,122 @@ class GameService:
                 c.execute("UPDATE sessions SET nonce = nonce + 1 WHERE id = ?", (sid,))
             else:
                 rng = SystemRNG()
-            outcome = play_round(cfg, rng)
-            view = round_view(cfg, outcome, line_bet)
-            c.execute(
-                "UPDATE rounds SET status='DEBITED', outcome=?, win=?, nonce=?, commitment=? WHERE id=?",
-                (json.dumps(view), view["win"], nonce, comm, rid),
-            )
+            if is_engine(cfg):
+                ctx = self._engine_ctx(c, cfg, s, p, line_bet, rng_seed=None if p.rng == "provably_fair" else secrets.token_hex(32))
+                ctx["mode"] = mode
+                ctx["unit"] = p.credit_unit
+                if ctx["seed"]:
+                    rng = HmacStream(bytes.fromhex(ctx["seed"]), "round", 0)   # per-round DRBG seeded by the OS CSPRNG
+                self._engine_step(c, cfg, rid, rng, ctx, line_bet, nonce, comm)
+            else:
+                outcome = play_round(cfg, rng)
+                view = round_view(cfg, outcome, line_bet)
+                c.execute(
+                    "UPDATE rounds SET status='DEBITED', outcome=?, win=?, nonce=?, commitment=? WHERE id=?",
+                    (json.dumps(view), view["win"], nonce, comm, rid),
+                )
 
         # 3) pay the win (retried by recover() if it fails)
+        self._settle(rid)
+        return self.get_round(sid, rid)
+
+    # ------------------------------------------------------- engine rounds
+    def _engine_ctx(self, c, cfg, s, p, line_bet: int, rng_seed: str | None) -> dict[str, Any]:
+        persist = {}
+        if any(getattr(x, "scope", None) == "player" for x in cfg.plugins()):
+            row = c.execute("SELECT state FROM player_state WHERE player=? AND product=? AND line_bet=?",
+                            (s["player"], p.id, line_bet)).fetchone()
+            persist = json.loads(row["state"]) if row else {}
+        pool = {}
+        for tier_name, seed in self._pool_seeds(cfg).items():
+            row = c.execute("SELECT value FROM jackpot_pools WHERE product=? AND line_bet=? AND tier=?",
+                            (p.id, line_bet, tier_name)).fetchone()
+            pool[tier_name] = row["value"] if row else seed
+        return {"seed": rng_seed, "persist": persist, "pool": pool, "decisions": []}
+
+    @staticmethod
+    def _pool_seeds(cfg) -> dict[str, int]:
+        seeds = {}
+        for x in cfg.plugins():
+            amounts = (x.spec.get("amounts") or {}) if x.key == "jackpot" else (x.spec.get("jackpots") or {})
+            for t, a in amounts.items():
+                if isinstance(a, dict):
+                    seeds[t] = int(a.get("pool", 0))
+        return seeds
+
+    def _engine_step(self, c, cfg, rid, rng, ctx, line_bet, nonce, comm) -> None:
+        """Play (or replay with the decisions so far) and store the result in the open transaction."""
+        from slotengine import play_round as engine_round
+
+        res = engine_round(cfg, rng, mode=ctx.get("mode", "base"), decisions=ctx["decisions"], persist=ctx["persist"], pool=ctx["pool"])
+        view = engine_view(cfg, res, line_bet, ctx.get("unit", 1))
+        if res.pending is not None:
+            c.execute("UPDATE rounds SET status='AWAITING', outcome=?, win=0, nonce=?, commitment=?, engine=? WHERE id=?",
+                      (json.dumps(view), nonce, comm, json.dumps(ctx), rid))
+            return
+        r = c.execute("SELECT player, product FROM rounds WHERE id=?", (rid,)).fetchone()
+        if res.persist or ctx["persist"]:
+            c.execute("INSERT INTO player_state VALUES (?,?,?,?,?) ON CONFLICT(player, product, line_bet) "
+                      "DO UPDATE SET state=excluded.state, updated=excluded.updated",
+                      (r["player"], r["product"], line_bet, json.dumps(res.persist), self.clock()))
+        self._update_pools(c, cfg, r["product"], line_bet, res)
+        c.execute("UPDATE rounds SET status='DEBITED', outcome=?, win=?, nonce=?, commitment=?, engine=? WHERE id=?",
+                  (json.dumps(view), view["win"], nonce, comm, json.dumps(ctx), rid))
+
+    def _update_pools(self, c, cfg, product: str, line_bet: int, res) -> None:
+        seeds = self._pool_seeds(cfg)
+        if not seeds:
+            return
+        ppm = {}
+        for x in cfg.plugins():
+            if x.key == "jackpot":
+                for t, a in x.spec["amounts"].items():
+                    if isinstance(a, dict):
+                        ppm[t] = int(a.get("contribution_ppm", 0))
+        won = {j["tier"] for j in res.jackpots if j.get("pool")}
+        for tier_name, seed in seeds.items():
+            row = c.execute("SELECT value, frac FROM jackpot_pools WHERE product=? AND line_bet=? AND tier=?",
+                            (product, line_bet, tier_name)).fetchone()
+            value, frac = (row["value"], row["frac"]) if row else (seed, 0.0)
+            if tier_name in won:
+                value, frac = seed, 0.0
+            frac += cfg.bet_credits * ppm.get(tier_name, 0) / 1e6
+            value += int(frac)
+            frac -= int(frac)
+            c.execute("INSERT INTO jackpot_pools VALUES (?,?,?,?,?) ON CONFLICT(product, line_bet, tier) "
+                      "DO UPDATE SET value=excluded.value, frac=excluded.frac", (product, line_bet, tier_name, value, frac))
+
+    def decide(self, sid: str, rid: str, choice) -> dict[str, Any]:
+        """Answer the decision an engine round is waiting for, then continue the round."""
+        s = self._session(sid)
+        r = self.store.one("SELECT * FROM rounds WHERE id=? AND session=?", (rid, sid))
+        if r is None:
+            raise NotFound("round not found")
+        if r["status"] != "AWAITING":
+            raise ServiceError("this round is not waiting for a decision")
+        lp = self._product(r["product"])
+        cfg, p = lp.product.game, lp.product
+        view = json.loads(r["outcome"])
+        pend = view["pending"]
+        if choice not in pend["options"]:
+            raise ServiceError(f"choice must be one of {pend['options']}")
+        ctx = json.loads(r["engine"])
+        i = len(ctx["decisions"])
+        if pend["cost"] and choice not in ("no", "collect"):
+            try:   # paid decision (e.g. a paid respin): an extra, idempotent debit
+                self.wallet.debit(s["player"], pend["cost"], f"extra:{rid}:{i}", rid)
+            except InsufficientFunds:
+                raise NoFunds("insufficient funds for this option")
+            with self.store.tx() as c:
+                c.execute("UPDATE rounds SET total_bet = total_bet + ? WHERE id=?", (pend["cost"], rid))
+        ctx["decisions"].append(choice)
+        with self.store.tx() as c:
+            if r["nonce"] is not None:
+                row = c.execute("SELECT server_seed, client_seed FROM sessions WHERE id=?", (sid,)).fetchone()
+                rng = HmacStream(bytes.fromhex(row["server_seed"]), row["client_seed"], r["nonce"])
+            else:
+                rng = HmacStream(bytes.fromhex(ctx["seed"]), "round", 0)
+            self._engine_step(c, cfg, rid, rng, ctx, r["line_bet"], r["nonce"], r["commitment"])
         self._settle(rid)
         return self.get_round(sid, rid)
 
@@ -455,6 +631,7 @@ class GameService:
                 "commitment": r["commitment"], "client_seed": s["client_seed"] if r["nonce"] is not None else None,
                 "nonce": r["nonce"], "line_bet": r["line_bet"], "total_bet": r["total_bet"], "win": r["win"],
                 "base_stops": view["base"]["stops"], "free_stops": [f["stops"] for f in view["free_spins"]],
+                "draws": view["base"].get("draws") if view.get("kind") == "engine" else None,
                 "max_win_reached": view["max_win_reached"],
             }
             self.audit.append(rec)
@@ -523,7 +700,7 @@ class GameService:
         if client_seed is not None and not (1 <= len(client_seed) <= 64):
             raise ServiceError("client seed must be 1..64 characters")
         self.recover(session=sid)
-        if self.store.one("SELECT 1 FROM rounds WHERE session = ? AND status IN ('NEW','DEBITED')", (sid,)):
+        if self.store.one("SELECT 1 FROM rounds WHERE session = ? AND status IN ('NEW','DEBITED','AWAITING')", (sid,)):
             raise Pending("cannot rotate while a round is unsettled")
         new_seed = secrets.token_bytes(32)
         with self.store.tx() as c:

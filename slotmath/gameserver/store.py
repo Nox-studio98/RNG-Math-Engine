@@ -66,6 +66,26 @@ CREATE TABLE IF NOT EXISTS rounds (
     UNIQUE (session, request_id)
 );
 CREATE INDEX IF NOT EXISTS rounds_session ON rounds(session, created);
+
+-- slotengine games: player-scope state (persistent progression) per player, product and bet level
+CREATE TABLE IF NOT EXISTS player_state (
+    player   TEXT NOT NULL,
+    product  TEXT NOT NULL,
+    line_bet INTEGER NOT NULL,
+    state    TEXT NOT NULL,
+    updated  REAL NOT NULL,
+    PRIMARY KEY (player, product, line_bet)
+);
+
+-- progressive jackpot pools per product and bet level (credits)
+CREATE TABLE IF NOT EXISTS jackpot_pools (
+    product  TEXT NOT NULL,
+    line_bet INTEGER NOT NULL,
+    tier     TEXT NOT NULL,
+    value    INTEGER NOT NULL,
+    frac     REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (product, line_bet, tier)
+);
 CREATE INDEX IF NOT EXISTS rounds_status ON rounds(status);
 """
 
@@ -77,6 +97,9 @@ class Store:
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA synchronous=FULL")
         self._conn.executescript(SCHEMA)
+        cols = {r[1] for r in self._conn.execute("PRAGMA table_info(rounds)")}
+        if "engine" not in cols:   # migration: engine round context (seed, snapshots, decisions)
+            self._conn.execute("ALTER TABLE rounds ADD COLUMN engine TEXT")
         self.lock = threading.RLock()
 
     @contextmanager

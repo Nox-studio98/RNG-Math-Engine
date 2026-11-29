@@ -44,6 +44,15 @@ const PF = (() => {
     }
     const rng = await stream(revealed.server_seed, revealed.client_seed, round.nonce);
     const spins = [round.base, ...round.free_spins];
+    if (round.kind === "engine") {
+      // slotengine: one RNG stream for the whole round; every draw is recorded with its range
+      const d = round.base.draws, n = round.base.ranges;
+      for (let i = 0; i < d.length; i++) {
+        const x = await rng.randbelow(n[i]);
+        if (x !== d[i]) { problems.push(`draw ${i} is ${d[i]}, RNG gives ${x}`); break; }
+      }
+      return { ok: problems.length === 0, problems };
+    }
     if (round.kind === "grid") {
       // grid games: every RNG draw (stops, weighted symbols, multiplier values) is recorded with its range
       for (let k = 0; k < spins.length; k++) {

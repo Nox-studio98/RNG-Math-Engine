@@ -1,0 +1,15 @@
+{
+  "id": "coin_rush_ukgc",
+  "provider": "own_rgs",
+  "currency": "GBP",
+  "default_line_bet": 1,
+  "game": "../slotengine/examples/coin_rush.json",
+  "jurisdiction": "UKGC",
+  "rng": "system",
+  "line_bets": [
+    1,
+    2,
+    5
+  ],
+  "min_round_ms": 2500
+}

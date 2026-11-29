@@ -7,11 +7,13 @@ POST /api/session      {player_id, product_id, age?, client_seed?}
 GET  /api/session/<id>                   state, settings, unfinished round (recovery)
 POST /api/spin         {session_id, line_bet, request_id}
 POST /api/ack          {session_id, round_id}       presentation finished
+POST /api/decide       {session_id, round_id, choice}  answer an engine round's decision (pick, gamble, ...)
 GET  /api/history?session_id=&limit=     last-game recall
 POST /api/seed/rotate  {session_id, client_seed?}   provably fair: reveal + new commitment
 GET  /api/seeds?session_id=              revealed seeds
 POST /api/demo/deposit {session_id, amount}         demo mode only
 GET  /api/default-product                 product served at "/" in single-product mode
+GET  /api/par?product=&format=            PAR sheet download (xlsx | csv | json | html | md)
 
 Static
 ------
@@ -91,6 +93,18 @@ def make_handler(service: GameService, frontend: Path = FRONTEND, root_product: 
             url = urlparse(self.path)
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
             parts = [p for p in url.path.split("/") if p]
+            if parts == ["api", "par"]:
+                try:
+                    body, ctype, name = service.par(q.get("product", ""), q.get("format", "xlsx"))
+                except (ServiceError, ValueError) as e:
+                    return self._json(400, {"error": str(e), "code": "bad_request"})
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if parts[:1] == ["api"]:
                 def route():
                     if parts == ["api", "products"]:
@@ -138,7 +152,10 @@ def make_handler(service: GameService, frontend: Path = FRONTEND, root_product: 
                     return 200, service.open_session(str(b.get("player_id", "")), str(b.get("product_id", "")),
                                                      int(age) if age is not None else None, b.get("client_seed"))
                 if parts == ["api", "spin"]:
-                    return 200, service.spin(str(b.get("session_id", "")), b.get("line_bet"), b.get("request_id"))
+                    return 200, service.spin(str(b.get("session_id", "")), b.get("line_bet"), b.get("request_id"),
+                                             str(b.get("mode") or "base"))
+                if parts == ["api", "decide"]:
+                    return 200, service.decide(str(b.get("session_id", "")), str(b.get("round_id", "")), b.get("choice"))
                 if parts == ["api", "ack"]:
                     service.ack(str(b.get("session_id", "")), str(b.get("round_id", "")))
                     return 200, {"ok": True}

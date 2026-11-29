@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any
 
 from .engine import RoundOutcome, play_round
-from .games import game_from_dict, is_grid
+from .games import game_from_dict, is_engine, is_grid
 from .gridmath import FastRNG
 from .providers import Provider, load_provider
 
@@ -211,14 +211,43 @@ def _play_buy(cfg, rng, ref=None) -> RoundOutcome:
     raise ExportError("feature trigger too rare for a bonus-buy mode")
 
 
+MONEY_KEYS = ("amount", "totalWin", "win", "before", "cost")
+
+
+def engine_events(cfg, res, scale: int = 100) -> tuple[list[dict], int]:
+    """slotengine events with every money field converted from credits to x``scale`` of the bet."""
+    n = cfg.n_lines
+
+    def conv(o, coin_values=False):
+        if isinstance(o, list):
+            return [conv(x, coin_values) for x in o]
+        if isinstance(o, dict):
+            out = {}
+            for k, v in o.items():
+                if (k in MONEY_KEYS or (coin_values and k == "value")) and isinstance(v, int) and not isinstance(v, bool):
+                    out[k] = _x100(v, n, scale)
+                else:
+                    out[k] = conv(v, coin_values or k == "coins")
+            return out
+        return o
+
+    return [conv(e) for e in res.events], _x100(res.total_credits, n, scale)
+
+
 def _book_worker(args) -> list[tuple[int, str]]:
     cfg_dict, seed, n, buy, scale = args
     cfg = game_from_dict(cfg_dict)
     rng = FastRNG(seed)
     out = []
     for _ in range(n):
-        o = _play_buy(cfg, rng) if buy else play_round(cfg, rng)
-        ev, payout = round_events(cfg, o, scale)
+        if is_engine(cfg):
+            from slotengine import play_round as engine_round
+
+            r = engine_round(cfg, rng, mode=buy if isinstance(buy, str) else "base", policy=cfg.policy or {"*": "first"})
+            ev, payout = engine_events(cfg, r, scale)
+        else:
+            o = _play_buy(cfg, rng) if buy else play_round(cfg, rng)
+            ev, payout = round_events(cfg, o, scale)
         out.append((payout, json.dumps(ev, separators=(",", ":"))))
     return out
 
@@ -233,7 +262,13 @@ def _wincap_worker(args) -> dict[str, Any]:
     s_all = s_cap = s2_all = s2_cap = 0.0
     found: list[tuple[float, int, str]] = []
     for _ in range(n):
-        o = _play_buy(boost, rng, real) if buy else _play(boost, rng, real)
+        if is_engine(real):
+            from slotengine import play_round as engine_round
+
+            o = engine_round(boost, rng, mode=buy if isinstance(buy, str) else "base", ref=real.tables,
+                             policy=real.policy or {"*": "first"})
+        else:
+            o = _play_buy(boost, rng, real) if buy else _play(boost, rng, real)
         lr = math.exp(o.log_lr)
         s_all += lr
         s2_all += lr * lr
@@ -241,12 +276,16 @@ def _wincap_worker(args) -> dict[str, Any]:
             s_cap += lr
             s2_cap += lr * lr
             if len(found) < keep:
-                ev, payout = round_events(real, o, scale)
+                ev, payout = engine_events(real, o, scale) if is_engine(real) else round_events(real, o, scale)
                 found.append((lr, payout, json.dumps(ev, separators=(",", ":"))))
     return {"n": n, "s_all": s_all, "s_cap": s_cap, "s2_all": s2_all, "s2_cap": s2_cap, "found": found}
 
 
 def _check_boost(cfg, boost) -> None:
+    if is_engine(cfg):
+        if set(cfg.tables) != set(boost.tables) or cfg.cap_credits is None:
+            raise ExportError("boost game must have the same tables (same structure) as the real game, and a max_win_x")
+        return
     if not is_grid(cfg) or cfg.fill.kind != "weights":
         raise ExportError("wincap boosting needs a grid game with weighted fill")
 
@@ -319,7 +358,12 @@ def export_stake(cfg, out_dir: str | Path, modes: list[ModeSpec], seed: int = 1,
                  compress: bool = True, provider: Provider | None = None, progress=None,
                  boost=None, boost_sims: int = 0, wincap_books: int = 200) -> dict[str, Any]:
     provider = provider or load_provider("stake_engine")
-    if cfg.free_spins is None and any(m.buy_bonus for m in modes):
+    if is_engine(cfg):
+        bad = [m.name for m in modes if m.name not in cfg.modes]
+        if bad:
+            raise ExportError(f"unknown engine mode(s) {bad}; the game defines {list(cfg.modes)}")
+        modes = [ModeSpec(m.name, float(cfg.modes[m.name].get("cost", 1)), m.sims, m.name) for m in modes]
+    elif cfg.free_spins is None and any(m.buy_bonus for m in modes):
         raise ExportError("bonus-buy mode needs a game with free spins")
     scale = provider.payout_scale
     out = Path(out_dir)

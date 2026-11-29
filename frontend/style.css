@@ -164,3 +164,9 @@ summary { cursor: pointer; }
   .controls .extras { order: 2; flex-wrap: wrap; }
   .form-row { grid-template-columns: 1fr; }
 }
+
+.reel.inactive { opacity: .25; filter: grayscale(1); }
+.cell.sticky .sym { box-shadow: inset 0 0 0 3px #7dd3fc; }
+.cell[data-sym="C"] .sym { background: radial-gradient(circle at 35% 30%, #fff1b8, #f2b705 60%, #a36a00); color: #3a2400; font-size: .32em; border-radius: 50%; }
+.cell[data-sym="·"] .sym { background: #141830; color: #2e3456; }
+#modes { display: inline-flex; gap: 8px; }

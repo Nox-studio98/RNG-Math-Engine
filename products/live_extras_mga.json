@@ -1,0 +1,17 @@
+{
+  "id": "live_extras_mga",
+  "provider": "own_rgs",
+  "currency": "EUR",
+  "default_line_bet": 5,
+  "game": "../slotengine/examples/live_extras.json",
+  "jurisdiction": "MGA",
+  "rng": "system",
+  "line_bets": [
+    5,
+    10,
+    25
+  ],
+  "autoplay": false,
+  "turbo": true,
+  "min_round_ms": 1000
+}
